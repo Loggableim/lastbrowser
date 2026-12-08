@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Package 1: Loopback isolation in 0.1.64 – Lastbrowser</title>
+<meta name="description" content="How Lastbrowser 0.1.64 closes the local Sidekick to hostile tabs: Host allowlist, no SPA bearer, main-owned partitions, and per-run authority.">
+<meta property="og:title" content="Package 1: Loopback isolation in 0.1.64">
+<meta property="og:description" content="How Lastbrowser 0.1.64 closes the local Sidekick to hostile tabs: Host allowlist, no SPA bearer, main-owned partitions, and per-run authority.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://lastbrowser.com/en/blog/daybreak-loopback-0-1-64/">
+<meta property="og:image" content="https://lastbrowser.com/assets/logos/lastbrowser-logo-primary-dark-card.png">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="canonical" href="https://lastbrowser.com/en/blog/daybreak-loopback-0-1-64/">
+<link rel="alternate" hreflang="de" href="https://lastbrowser.com/blog/daybreak-loopback-0-1-64/">
+<link rel="alternate" hreflang="en" href="https://lastbrowser.com/en/blog/daybreak-loopback-0-1-64/">
+<link rel="alternate" hreflang="x-default" href="https://lastbrowser.com/blog/daybreak-loopback-0-1-64/">
+<link rel="preload" href="/assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/css/main.css">
+<link rel="stylesheet" href="/assets/css/components.css">
+<link rel="stylesheet" href="/assets/css/comparison.css">
+<link rel="stylesheet" href="/assets/css/docs.css">
+<script src="/assets/js/theme.js"></script>
+</head>
+<body>
+<a href="#main" class="skip-link">Skip to content</a>
+<nav>
+  <div class="container inner">
+    <a href="/en/" class="logo">
+      <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="40" height="40">
+      <div><strong>Lastbrowser</strong><span>Engineering Blog</span></div>
+    </a>
+    <div class="nav-links">
+      <a href="/en/features/">Features</a>
+      <a href="/spaces/">Spaces</a>
+      <a href="/docs/terminal/">Terminal</a>
+      <a href="/hub/">MCP Hub</a>
+      <a href="/en/blog/" class="active">Blog</a>
+      <a href="/en/enterprise/">Enterprise</a>
+      <a href="/en/download/">Download</a>
+    </div>
+    <div class="nav-actions">
+      <div class="lang-picker">
+        <button class="lang-btn" aria-label="Choose language">🇬🇧 EN ▾</button>
+        <div class="lang-menu">
+          <a href="/blog/daybreak-loopback-0-1-64/" data-lang="de">🇩🇪 Deutsch</a>
+          <a href="/en/blog/daybreak-loopback-0-1-64/" class="active" data-lang="en">🇬🇧 English</a>
+        </div>
+      </div>
+      <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme">☀️</button>
+      <a href="/en/download/" class="btn btn-primary btn-sm">Download</a>
+      <button class="mobile-toggle" aria-label="Open menu">☰</button>
+    </div>
+  </div>
+</nav>
+<main id="main" class="container-narrow" style="padding: 60px 0 90px;">
+  <div class="breadcrumbs" style="margin-bottom: 24px;">
+    <a href="/en/">Home</a> <span>/</span> <a href="/en/blog/">Engineering Blog</a> <span>/</span> <span class="current">0.1.64</span>
+  </div>
+  <div class="pill-badge">Privacy &amp; Security · Store candidate 0.1.64</div>
+  <h1 style="margin: 16px 0 12px;">Loopback isolation — a tab is not an operator</h1>
+  <p class="blog-meta" style="margin-bottom: 28px;">
+    <span>📅 8 December 2026</span> <span>·</span> <span>⏱️ 8 min read</span> <span>·</span> <span>0.1.64</span>
+    <span>·</span> <a href="/blog/daybreak-loopback-0-1-64/">Deutsch</a>
+  </p>
+
+  <p class="lead">Package 1 of 0.1.64 closes the path where a web page could treat the local Sidekick as an open admin API.</p>
+  <h2>What could go wrong</h2>
+  <p>Sidekick speaks on loopback. A browser tab on the same machine is not a trusted client. Daybreak showed a hostile origin could read the SPA bearer from HTML, skip Host and Origin checks, and open WebSocket upgrades without the password, profile, and Host gates. The renderer could also choose a webview partition and attach another Space session.</p>
+  <h2>What 0.1.64 does</h2>
+  <ul>
+    <li>The ASGI app checks Host against a loopback allowlist before a route runs.</li>
+    <li>HTML no longer embeds a reusable API token. The desktop obtains the session through <code>/api/desktop/session-bootstrap</code>.</li>
+    <li>WebSocket upgrades use the same Host, Origin, password, and profile policy. Query tokens are not durable credentials.</li>
+    <li>Electron main owns the tab-to-partition binding. <code>will-attach-webview</code> replaces a renderer-supplied partition, and reserved agent partitions are refused.</li>
+    <li>Concurrent runs receive an immutable authority context instead of process-global workspace, profile, and browser variables.</li>
+  </ul>
+  <h2>What this package does not claim</h2>
+  <p>Loopback stays reachable for the desktop itself. This does not turn every local process the user can already run into an unauthenticated operator. It removes the credential the web content used to carry.</p>
+
+  <p>Die anderen Pakete: <a href="/en/blog/daybreak-loopback-0-1-64/">1</a> · <a href="/en/blog/daybreak-secrets-0-1-64/">2</a> · <a href="/en/blog/daybreak-agent-0-1-64/">3</a> · <a href="/en/blog/daybreak-updates-0-1-64/">4</a>.</p>
+</main>
+<footer>
+  <div class="container footer-grid">
+    <div class="footer-brand">
+      <div class="logo">
+        <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="36" height="36">
+        <div><strong>Lastbrowser</strong><span>AI-Native Browser</span></div>
+      </div>
+      <p>The modern Chromium browser for Windows 10 &amp; 11 with native AI, 48 workflows and ConPTY terminal. 100% local-first.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Resources</h4>
+      <ul>
+        <li><a href="/en/blog/">Engineering blog</a></li>
+        <li><a href="/security/">Security whitepaper</a></li>
+        <li><a href="/en/privacy/">Privacy policy</a></li>
+        <li><a href="/en/changelog/">Changelog</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="container footer-bottom">
+    <div>&copy; 2026 Lastbrowser Project. Zero involuntary telemetry.</div>
+  </div>
+</footer>
+
+<script src="/assets/js/app.js?v=linux56-20261014"></script>
+</body>
+</html>
+

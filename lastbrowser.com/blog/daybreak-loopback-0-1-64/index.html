@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Paket 1: Loopback-Isolation in 0.1.64 – Lastbrowser</title>
+<meta name="description" content="Wie Lastbrowser 0.1.64 den lokalen Sidekick gegen fremde Tabs abdichtet: Host-Allowlist, kein SPA-Bearer, Partitionen aus dem Main-Prozess und Run-Authority.">
+<meta property="og:title" content="Paket 1: Loopback-Isolation in 0.1.64">
+<meta property="og:description" content="Wie Lastbrowser 0.1.64 den lokalen Sidekick gegen fremde Tabs abdichtet: Host-Allowlist, kein SPA-Bearer, Partitionen aus dem Main-Prozess und Run-Authority.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://lastbrowser.com/blog/daybreak-loopback-0-1-64/">
+<meta property="og:image" content="https://lastbrowser.com/assets/logos/lastbrowser-logo-primary-dark-card.png">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="canonical" href="https://lastbrowser.com/blog/daybreak-loopback-0-1-64/">
+<link rel="alternate" hreflang="de" href="https://lastbrowser.com/blog/daybreak-loopback-0-1-64/">
+<link rel="alternate" hreflang="en" href="https://lastbrowser.com/en/blog/daybreak-loopback-0-1-64/">
+<link rel="alternate" hreflang="x-default" href="https://lastbrowser.com/blog/daybreak-loopback-0-1-64/">
+<link rel="preload" href="/assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/css/main.css">
+<link rel="stylesheet" href="/assets/css/components.css">
+<link rel="stylesheet" href="/assets/css/comparison.css">
+<link rel="stylesheet" href="/assets/css/docs.css">
+<script src="/assets/js/theme.js"></script>
+</head>
+<body>
+<a href="#main" class="skip-link">Zum Inhalt springen</a>
+<nav>
+  <div class="container inner">
+    <a href="/" class="logo">
+      <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="40" height="40">
+      <div><strong>Lastbrowser</strong><span>Tech-Magazin</span></div>
+    </a>
+    <div class="nav-links">
+      <a href="/features/">Features</a>
+      <a href="/spaces/">Spaces</a>
+      <a href="/docs/terminal/">Terminal</a>
+      <a href="/hub/">MCP Hub</a>
+      <a href="/blog/" class="active">Magazin</a>
+      <a href="/enterprise/">Enterprise</a>
+      <a href="/download/">Download</a>
+    </div>
+    <div class="nav-actions">
+      <div class="lang-picker">
+        <button class="lang-btn" aria-label="Sprache wählen">🇩🇪 DE ▾</button>
+        <div class="lang-menu">
+          <a href="/blog/daybreak-loopback-0-1-64/" class="active" data-lang="de">🇩🇪 Deutsch</a>
+          <a href="/en/blog/daybreak-loopback-0-1-64/" data-lang="en">🇬🇧 English</a>
+        </div>
+      </div>
+      <button class="theme-toggle" onclick="toggleTheme()" aria-label="Design umschalten">☀️</button>
+      <a href="/download/" class="btn btn-primary btn-sm">Download</a>
+      <button class="mobile-toggle" aria-label="Menü öffnen">☰</button>
+    </div>
+  </div>
+</nav>
+<main id="main" class="container-narrow" style="padding: 60px 0 90px;">
+  <div class="breadcrumbs" style="margin-bottom: 24px;">
+    <a href="/">Home</a> <span>/</span> <a href="/blog/">Tech-Magazin</a> <span>/</span> <span class="current">0.1.64</span>
+  </div>
+  <div class="pill-badge">Privacy &amp; Security · Store Candidate 0.1.64</div>
+  <h1 style="margin: 16px 0 12px;">Loopback-Isolation — ein Tab ist kein Operator</h1>
+  <p class="blog-meta" style="margin-bottom: 28px;">
+    <span>📅 8. Dezember 2026</span> <span>·</span> <span>⏱️ ca. 8 Min. Lesezeit</span> <span>·</span> <span>0.1.64</span>
+    <span>·</span> <a href="/en/blog/daybreak-loopback-0-1-64/">English</a>
+  </p>
+
+  <p class="lead">Paket 1 von 0.1.64 schließt den Weg, auf dem eine Webseite den lokalen Sidekick wie eine offene Admin-API behandeln konnte.</p>
+  <h2>Was schiefgehen konnte</h2>
+  <p>Sidekick spricht über Loopback. Ein Browser-Tab auf derselben Maschine ist damit kein vertrauenswürdiger Client. Daybreak zeigte: ein feindlicher Origin konnte den SPA-Bearer aus dem HTML lesen, Host- und Origin-Prüfungen umgehen und WebSocket-Upgrades ohne Passwort, Profil und Host-Gate öffnen. Parallel durfte der Renderer die Partition eines WebViews selbst bestimmen und damit eine fremde Space-Session anhängen.</p>
+  <h2>Was 0.1.64 dagegen tut</h2>
+  <ul>
+    <li>Die ASGI-App prüft den Host gegen eine Loopback-Allowlist, bevor eine Route läuft.</li>
+    <li>Das HTML enthält keinen wiederverwendbaren API-Token. Der Desktop holt die Sitzung über <code>/api/desktop/session-bootstrap</code>.</li>
+    <li>WebSocket-Upgrades durchlaufen dieselbe Host-, Origin-, Passwort- und Profilprüfung. Query-Tokens sind keine Dauerausweise.</li>
+    <li>Der Main-Prozess besitzt die Zuordnung Tab → Partition. <code>will-attach-webview</code> überschreibt eine vom Renderer gelieferte Partition, und reservierte Agent-Partitionen werden abgelehnt.</li>
+    <li>Gleichzeitige Läufe bekommen einen unveränderlichen Autoritätskontext statt process-globaler Workspace-, Profil- und Browser-Variablen.</li>
+  </ul>
+  <h2>Was das Paket nicht behauptet</h2>
+  <p>Loopback bleibt lokal erreichbar für den Desktop selbst. Die Härtung macht daraus keinen zweiten Authenticator für beliebige lokale Prozesse, die der Benutzer schon ausführen darf. Sie nimmt dem Webinhalt den mitgelieferten Ausweis.</p>
+
+  <p>Die anderen Pakete: <a href="/blog/daybreak-loopback-0-1-64/">1</a> · <a href="/blog/daybreak-secrets-0-1-64/">2</a> · <a href="/blog/daybreak-agent-0-1-64/">3</a> · <a href="/blog/daybreak-updates-0-1-64/">4</a>.</p>
+</main>
+<footer>
+  <div class="container footer-grid">
+    <div class="footer-brand">
+      <div class="logo">
+        <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="36" height="36">
+        <div><strong>Lastbrowser</strong><span>AI-Native Browser</span></div>
+      </div>
+      <p>Der moderne Chromium-Browser für Windows 10 &amp; 11 mit nativer KI, 48 Workflows und ConPTY-Terminal. 100% Local-First.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Ressourcen</h4>
+      <ul>
+        <li><a href="/blog/">Tech-Magazin</a></li>
+        <li><a href="/security/">Security Whitepaper</a></li>
+        <li><a href="/privacy/">Datenschutzerklärung</a></li>
+        <li><a href="/changelog/">Changelog</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h4>Kontakt</h4>
+      <ul>
+        <li><a href="mailto:support@lastbrowser.com">support@lastbrowser.com</a></li>
+        <li><a href="mailto:rainer@dominik.in">rainer@dominik.in</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="container footer-bottom">
+    <div>&copy; 2026 Lastbrowser Project. Zero Involuntary Telemetry.</div>
+  </div>
+</footer>
+
+<script src="/assets/js/app.js?v=linux56-20261014"></script>
+</body>
+</html>
+

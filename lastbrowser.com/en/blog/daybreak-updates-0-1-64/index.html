@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Package 4: Updates and supply chain in 0.1.64 – Lastbrowser</title>
+<meta name="description" content="Linux updates with a pinned GPG signature, a hash lock that release will not regenerate, plugin pins, CRX3, webhook replay defense, and guest-scoped favicons.">
+<meta property="og:title" content="Package 4: Updates and supply chain in 0.1.64">
+<meta property="og:description" content="Linux updates with a pinned GPG signature, a hash lock that release will not regenerate, plugin pins, CRX3, webhook replay defense, and guest-scoped favicons.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://lastbrowser.com/en/blog/daybreak-updates-0-1-64/">
+<meta property="og:image" content="https://lastbrowser.com/assets/logos/lastbrowser-logo-primary-dark-card.png">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="canonical" href="https://lastbrowser.com/en/blog/daybreak-updates-0-1-64/">
+<link rel="alternate" hreflang="de" href="https://lastbrowser.com/blog/daybreak-updates-0-1-64/">
+<link rel="alternate" hreflang="en" href="https://lastbrowser.com/en/blog/daybreak-updates-0-1-64/">
+<link rel="alternate" hreflang="x-default" href="https://lastbrowser.com/blog/daybreak-updates-0-1-64/">
+<link rel="preload" href="/assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/css/main.css">
+<link rel="stylesheet" href="/assets/css/components.css">
+<link rel="stylesheet" href="/assets/css/comparison.css">
+<link rel="stylesheet" href="/assets/css/docs.css">
+<script src="/assets/js/theme.js"></script>
+</head>
+<body>
+<a href="#main" class="skip-link">Skip to content</a>
+<nav>
+  <div class="container inner">
+    <a href="/en/" class="logo">
+      <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="40" height="40">
+      <div><strong>Lastbrowser</strong><span>Engineering Blog</span></div>
+    </a>
+    <div class="nav-links">
+      <a href="/en/features/">Features</a>
+      <a href="/spaces/">Spaces</a>
+      <a href="/docs/terminal/">Terminal</a>
+      <a href="/hub/">MCP Hub</a>
+      <a href="/en/blog/" class="active">Blog</a>
+      <a href="/en/enterprise/">Enterprise</a>
+      <a href="/en/download/">Download</a>
+    </div>
+    <div class="nav-actions">
+      <div class="lang-picker">
+        <button class="lang-btn" aria-label="Choose language">🇬🇧 EN ▾</button>
+        <div class="lang-menu">
+          <a href="/blog/daybreak-updates-0-1-64/" data-lang="de">🇩🇪 Deutsch</a>
+          <a href="/en/blog/daybreak-updates-0-1-64/" class="active" data-lang="en">🇬🇧 English</a>
+        </div>
+      </div>
+      <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme">☀️</button>
+      <a href="/en/download/" class="btn btn-primary btn-sm">Download</a>
+      <button class="mobile-toggle" aria-label="Open menu">☰</button>
+    </div>
+  </div>
+</nav>
+<main id="main" class="container-narrow" style="padding: 60px 0 90px;">
+  <div class="breadcrumbs" style="margin-bottom: 24px;">
+    <a href="/en/">Home</a> <span>/</span> <a href="/en/blog/">Engineering Blog</a> <span>/</span> <span class="current">0.1.64</span>
+  </div>
+  <div class="pill-badge">Privacy &amp; Security · Store candidate 0.1.64</div>
+  <h1 style="margin: 16px 0 12px;">Updates and supply chain — verify, then run</h1>
+  <p class="blog-meta" style="margin-bottom: 28px;">
+    <span>📅 8 December 2026</span> <span>·</span> <span>⏱️ 9 min read</span> <span>·</span> <span>0.1.64</span>
+    <span>·</span> <a href="/blog/daybreak-updates-0-1-64/">Deutsch</a>
+  </p>
+
+  <p class="lead">Package 4 covers what Lastbrowser fetches later: Linux updates, release Python wheels, plugins, Chrome Web Store extensions, webhooks, and favicons.</p>
+  <h2>Updates</h2>
+  <ul>
+    <li>Linux auto-update downloads <code>SHA256SUMS</code> and <code>SHA256SUMS.asc</code>, checks the signature against pinned fingerprint <code>0546B4B0840C0A86D62B54A79DC2502686684B33</code>, and matches the AppImage digest. Missing <code>gpg</code>, signature, or digest means no install.</li>
+    <li>The Windows release job no longer regenerates the reviewed hash lock from the network. Drift fails the job.</li>
+    <li>The legacy remote bootstrap installer stays retired.</li>
+  </ul>
+  <h2>Plugins, extensions, webhooks, icons</h2>
+  <ul>
+    <li><code>http://</code> and <code>file://</code> are rejected as plugin remotes. Integrated builds require a pin (<code>@ref</code> or <code>#ref</code>); updates stay on the recorded digest.</li>
+    <li>Chrome Web Store installs accept only signed CRX3. The id must match the verified public key.</li>
+    <li>Signed webhooks bind timestamp and delivery id into the HMAC, reject stale deliveries, and deduplicate the id per route.</li>
+    <li>Favicons are fetched in the guest partition and reach the shell only as data or blob URLs.</li>
+    <li>Roadmap votes and public error logs have their own caps or an auth requirement. Antigravity OAuth uses PKCE.</li>
+  </ul>
+  <h2>Deliberately not in this package</h2>
+  <p>GitHub Actions in <code>release.yml</code> are not pinned to full commit SHAs. PyPI dependencies are not hash-pinned end to end, and the signing job still installs packages. That is the next supply-chain cut, not this one.</p>
+  <h2>Store</h2>
+  <p>0.1.64 is the Store candidate, MSIX version <code>1.1.64.0</code>. Packaging stops until the pinned Local-AI engines are staged. Partner Center upload follows that package and does not replace the check.</p>
+
+  <p>Die anderen Pakete: <a href="/en/blog/daybreak-loopback-0-1-64/">1</a> · <a href="/en/blog/daybreak-secrets-0-1-64/">2</a> · <a href="/en/blog/daybreak-agent-0-1-64/">3</a> · <a href="/en/blog/daybreak-updates-0-1-64/">4</a>.</p>
+</main>
+<footer>
+  <div class="container footer-grid">
+    <div class="footer-brand">
+      <div class="logo">
+        <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="36" height="36">
+        <div><strong>Lastbrowser</strong><span>AI-Native Browser</span></div>
+      </div>
+      <p>The modern Chromium browser for Windows 10 &amp; 11 with native AI, 48 workflows and ConPTY terminal. 100% local-first.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Resources</h4>
+      <ul>
+        <li><a href="/en/blog/">Engineering blog</a></li>
+        <li><a href="/security/">Security whitepaper</a></li>
+        <li><a href="/en/privacy/">Privacy policy</a></li>
+        <li><a href="/en/changelog/">Changelog</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="container footer-bottom">
+    <div>&copy; 2026 Lastbrowser Project. Zero involuntary telemetry.</div>
+  </div>
+</footer>
+
+<script src="/assets/js/app.js?v=linux56-20261014"></script>
+</body>
+</html>
+

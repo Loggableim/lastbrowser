@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Package 3: Agent authority in 0.1.64 – Lastbrowser</title>
+<meta name="description" content="MCP approvals, session-bound browser grants, no browsing extensions in agent partitions, opaque ACP ids, and a pinned OpenCode digest.">
+<meta property="og:title" content="Package 3: Agent authority in 0.1.64">
+<meta property="og:description" content="MCP approvals, session-bound browser grants, no browsing extensions in agent partitions, opaque ACP ids, and a pinned OpenCode digest.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://lastbrowser.com/en/blog/daybreak-agent-0-1-64/">
+<meta property="og:image" content="https://lastbrowser.com/assets/logos/lastbrowser-logo-primary-dark-card.png">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="canonical" href="https://lastbrowser.com/en/blog/daybreak-agent-0-1-64/">
+<link rel="alternate" hreflang="de" href="https://lastbrowser.com/blog/daybreak-agent-0-1-64/">
+<link rel="alternate" hreflang="en" href="https://lastbrowser.com/en/blog/daybreak-agent-0-1-64/">
+<link rel="alternate" hreflang="x-default" href="https://lastbrowser.com/blog/daybreak-agent-0-1-64/">
+<link rel="preload" href="/assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/css/main.css">
+<link rel="stylesheet" href="/assets/css/components.css">
+<link rel="stylesheet" href="/assets/css/comparison.css">
+<link rel="stylesheet" href="/assets/css/docs.css">
+<script src="/assets/js/theme.js"></script>
+</head>
+<body>
+<a href="#main" class="skip-link">Skip to content</a>
+<nav>
+  <div class="container inner">
+    <a href="/en/" class="logo">
+      <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="40" height="40">
+      <div><strong>Lastbrowser</strong><span>Engineering Blog</span></div>
+    </a>
+    <div class="nav-links">
+      <a href="/en/features/">Features</a>
+      <a href="/spaces/">Spaces</a>
+      <a href="/docs/terminal/">Terminal</a>
+      <a href="/hub/">MCP Hub</a>
+      <a href="/en/blog/" class="active">Blog</a>
+      <a href="/en/enterprise/">Enterprise</a>
+      <a href="/en/download/">Download</a>
+    </div>
+    <div class="nav-actions">
+      <div class="lang-picker">
+        <button class="lang-btn" aria-label="Choose language">🇬🇧 EN ▾</button>
+        <div class="lang-menu">
+          <a href="/blog/daybreak-agent-0-1-64/" data-lang="de">🇩🇪 Deutsch</a>
+          <a href="/en/blog/daybreak-agent-0-1-64/" class="active" data-lang="en">🇬🇧 English</a>
+        </div>
+      </div>
+      <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme">☀️</button>
+      <a href="/en/download/" class="btn btn-primary btn-sm">Download</a>
+      <button class="mobile-toggle" aria-label="Open menu">☰</button>
+    </div>
+  </div>
+</nav>
+<main id="main" class="container-narrow" style="padding: 60px 0 90px;">
+  <div class="breadcrumbs" style="margin-bottom: 24px;">
+    <a href="/en/">Home</a> <span>/</span> <a href="/en/blog/">Engineering Blog</a> <span>/</span> <span class="current">0.1.64</span>
+  </div>
+  <div class="pill-badge">Privacy &amp; Security · Store candidate 0.1.64</div>
+  <h1 style="margin: 16px 0 12px;">Agent authority — the prompt does not pick the process</h1>
+  <p class="blog-meta" style="margin-bottom: 28px;">
+    <span>📅 8 December 2026</span> <span>·</span> <span>⏱️ 8 min read</span> <span>·</span> <span>0.1.64</span>
+    <span>·</span> <a href="/blog/daybreak-agent-0-1-64/">Deutsch</a>
+  </p>
+
+  <p class="lead">Package 3 bounds what a model can do on the machine and in the browser from a prompt. Yolo mode for tools the user already approved stays available.</p>
+  <h2>Tools</h2>
+  <ul>
+    <li>Effectful MCP calls go through one authorization check. The grant is bound to server, tool, arguments, destination, run, and expiry.</li>
+    <li>Browser actions need a capability for that session. A grant from another run is not a global fallback.</li>
+    <li>Delegate accepts only the opaque ACP id <code>copilot</code>. Paths and model-supplied arguments do not start a host process.</li>
+    <li>Integrated builds ignore <code>~/.opencode</code>, npm, and <code>PATH</code> for OpenCode and require <code>LASTBROWSER_OPENCODE_SHA256</code>.</li>
+  </ul>
+  <h2>The agent's browser session</h2>
+  <p>Agent execution uses its own partition. Browsing extensions are not loaded there; any already loaded are removed before the session accepts work. Workspace reads stay inside the selected workspace after canonical resolution. Archives are capped by member count, depth, path bytes, expanded size, and time.</p>
+  <h2>Boundary</h2>
+  <p>An explicit user approval is still an approval. This package does not remove trusted full-access work. It removes silent extension bleed, global grants, and model-named programs.</p>
+
+  <p>Die anderen Pakete: <a href="/en/blog/daybreak-loopback-0-1-64/">1</a> · <a href="/en/blog/daybreak-secrets-0-1-64/">2</a> · <a href="/en/blog/daybreak-agent-0-1-64/">3</a> · <a href="/en/blog/daybreak-updates-0-1-64/">4</a>.</p>
+</main>
+<footer>
+  <div class="container footer-grid">
+    <div class="footer-brand">
+      <div class="logo">
+        <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="36" height="36">
+        <div><strong>Lastbrowser</strong><span>AI-Native Browser</span></div>
+      </div>
+      <p>The modern Chromium browser for Windows 10 &amp; 11 with native AI, 48 workflows and ConPTY terminal. 100% local-first.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Resources</h4>
+      <ul>
+        <li><a href="/en/blog/">Engineering blog</a></li>
+        <li><a href="/security/">Security whitepaper</a></li>
+        <li><a href="/en/privacy/">Privacy policy</a></li>
+        <li><a href="/en/changelog/">Changelog</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="container footer-bottom">
+    <div>&copy; 2026 Lastbrowser Project. Zero involuntary telemetry.</div>
+  </div>
+</footer>
+
+<script src="/assets/js/app.js?v=linux56-20261014"></script>
+</body>
+</html>
+

@@ -8,6 +8,19 @@ export type LocalReleaseNotes = { version: string; changes: readonly string[] };
 // the current UI or from an online changelog at runtime.
 const releaseNotes: Array<{ version: string; changes: Record<DesktopLocaleId, readonly string[]> }> = [
   {
+    version: '0.1.64',
+    changes: {
+      en: ['Daybreak hardening ships in four packages: loopback isolation, secrets at rest, agent authority, and signed updates.', 'Mail passwords are stored as Fernet tokens, and Linux updates require the pinned GPG release signature.', 'Windows Store packaging still stops when Local-AI engines are not staged.'],
+      de: ['Die Daybreak-Härtung kommt in vier Paketen: Loopback-Isolation, Secrets at rest, Agent-Autorität und signierte Updates.', 'Mail-Passwörter liegen als Fernet-Token, und Linux-Updates verlangen die gepinnte GPG-Release-Signatur.', 'Die Windows-Store-Paketierung stoppt weiter, wenn Local-AI-Engines fehlen.'],
+      it: ['L’hardening Daybreak arriva in quattro pacchetti: isolamento loopback, segreti a riposo, autorità dell’agente e aggiornamenti firmati.', 'Le password di posta sono token Fernet e gli aggiornamenti Linux richiedono la firma GPG fissata.', 'Il packaging Windows Store si ferma ancora se i motori Local-AI non sono preparati.'],
+      es: ['El endurecimiento Daybreak llega en cuatro paquetes: aislamiento loopback, secretos en reposo, autoridad del agente y actualizaciones firmadas.', 'Las contraseñas de correo se guardan como tokens Fernet y las actualizaciones Linux exigen la firma GPG fijada.', 'El empaquetado de Microsoft Store se detiene si faltan los motores Local-AI.'],
+      fr: ['Le durcissement Daybreak arrive en quatre paquets : isolation loopback, secrets au repos, autorité de l’agent et mises à jour signées.', 'Les mots de passe mail sont des jetons Fernet et les mises à jour Linux exigent la signature GPG épinglée.', 'Le packaging Microsoft Store s’arrête encore si les moteurs Local-AI ne sont pas préparés.'],
+      'pt-BR': ['O endurecimento Daybreak chega em quatro pacotes: isolamento loopback, segredos em repouso, autoridade do agente e atualizações assinadas.', 'Senhas de e-mail ficam como tokens Fernet e atualizações Linux exigem a assinatura GPG fixada.', 'O empacotamento da Microsoft Store ainda para se os motores Local-AI não estiverem preparados.'],
+      ru: ['Усиление Daybreak поставляется четырьмя пакетами: изоляция loopback, секреты в покое, полномочия агента и подписанные обновления.', 'Пароли почты хранятся как токены Fernet, а обновления Linux требуют закреплённую подпись GPG.', 'Сборка для Microsoft Store по-прежнему останавливается, если движки Local-AI не подготовлены.'],
+      ja: ['Daybreak の強化は 4 つのパッケージで届きます。ループバック分離、保存中の秘密、エージェント権限、署名付き更新です。', 'メールパスワードは Fernet トークンとして保存され、Linux 更新は固定した GPG 署名を要求します。', 'Local-AI エンジンが未準備のとき、Microsoft Store 向けパッケージ作成は引き続き中止します。']
+    }
+  },
+  {
     version: '0.1.63',
     changes: {
       en: ['Microsoft Store and Linux downloads are prioritized on the website.', 'Windows packaging refuses to continue if Local-AI engines are not staged.', 'Browser shortcuts stay in the window that received them, including detached tabs.'],

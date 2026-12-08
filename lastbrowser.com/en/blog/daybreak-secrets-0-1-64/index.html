@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Package 2: Secrets at rest in 0.1.64 – Lastbrowser</title>
+<meta name="description" content="Mail passwords as Fernet tokens, fail-closed vault onboarding, owner-only Google Workspace files, and APIs that do not expand provider secrets.">
+<meta property="og:title" content="Package 2: Secrets at rest in 0.1.64">
+<meta property="og:description" content="Mail passwords as Fernet tokens, fail-closed vault onboarding, owner-only Google Workspace files, and APIs that do not expand provider secrets.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://lastbrowser.com/en/blog/daybreak-secrets-0-1-64/">
+<meta property="og:image" content="https://lastbrowser.com/assets/logos/lastbrowser-logo-primary-dark-card.png">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="canonical" href="https://lastbrowser.com/en/blog/daybreak-secrets-0-1-64/">
+<link rel="alternate" hreflang="de" href="https://lastbrowser.com/blog/daybreak-secrets-0-1-64/">
+<link rel="alternate" hreflang="en" href="https://lastbrowser.com/en/blog/daybreak-secrets-0-1-64/">
+<link rel="alternate" hreflang="x-default" href="https://lastbrowser.com/blog/daybreak-secrets-0-1-64/">
+<link rel="preload" href="/assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/css/main.css">
+<link rel="stylesheet" href="/assets/css/components.css">
+<link rel="stylesheet" href="/assets/css/comparison.css">
+<link rel="stylesheet" href="/assets/css/docs.css">
+<script src="/assets/js/theme.js"></script>
+</head>
+<body>
+<a href="#main" class="skip-link">Skip to content</a>
+<nav>
+  <div class="container inner">
+    <a href="/en/" class="logo">
+      <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="40" height="40">
+      <div><strong>Lastbrowser</strong><span>Engineering Blog</span></div>
+    </a>
+    <div class="nav-links">
+      <a href="/en/features/">Features</a>
+      <a href="/spaces/">Spaces</a>
+      <a href="/docs/terminal/">Terminal</a>
+      <a href="/hub/">MCP Hub</a>
+      <a href="/en/blog/" class="active">Blog</a>
+      <a href="/en/enterprise/">Enterprise</a>
+      <a href="/en/download/">Download</a>
+    </div>
+    <div class="nav-actions">
+      <div class="lang-picker">
+        <button class="lang-btn" aria-label="Choose language">🇬🇧 EN ▾</button>
+        <div class="lang-menu">
+          <a href="/blog/daybreak-secrets-0-1-64/" data-lang="de">🇩🇪 Deutsch</a>
+          <a href="/en/blog/daybreak-secrets-0-1-64/" class="active" data-lang="en">🇬🇧 English</a>
+        </div>
+      </div>
+      <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme">☀️</button>
+      <a href="/en/download/" class="btn btn-primary btn-sm">Download</a>
+      <button class="mobile-toggle" aria-label="Open menu">☰</button>
+    </div>
+  </div>
+</nav>
+<main id="main" class="container-narrow" style="padding: 60px 0 90px;">
+  <div class="breadcrumbs" style="margin-bottom: 24px;">
+    <a href="/en/">Home</a> <span>/</span> <a href="/en/blog/">Engineering Blog</a> <span>/</span> <span class="current">0.1.64</span>
+  </div>
+  <div class="pill-badge">Privacy &amp; Security · Store candidate 0.1.64</div>
+  <h1 style="margin: 16px 0 12px;">Secrets at rest — plaintext leaves the disk</h1>
+  <p class="blog-meta" style="margin-bottom: 28px;">
+    <span>📅 8 December 2026</span> <span>·</span> <span>⏱️ 7 min read</span> <span>·</span> <span>0.1.64</span>
+    <span>·</span> <a href="/blog/daybreak-secrets-0-1-64/">Deutsch</a>
+  </p>
+
+  <p class="lead">Package 2 covers secrets Lastbrowser writes itself: mailboxes, provider keys, Google Workspace OAuth, and configuration API responses.</p>
+  <h2>Mail</h2>
+  <p>Space <code>mail.json</code> stores IMAP and SMTP passwords as <code>imap_pass_enc</code> and <code>smtp_pass_enc</code>. The key sits with the mail plugin at <code>{profile}/mail-plugin/secret.key</code>. Load migrates legacy plaintext, then replaces the file atomically. IMAP and SMTP decrypt only in memory. The API returns <code>has_imap_password</code> / <code>has_smtp_password</code>, not the secret. This is Fernet on disk, not an OS keyring.</p>
+  <h2>Vault and file permissions</h2>
+  <ul>
+    <li>If sealing fails during onboarding, setup does not continue with plaintext.</li>
+    <li>Google Workspace scripts write credential and pending files owner-only.</li>
+    <li>Generic config responses redact provider and bot secrets at every depth.</li>
+    <li>The Gmail dashboard assigns subject, sender, and snippets as text, not HTML.</li>
+  </ul>
+  <h2>Boundary</h2>
+  <p>The 0.1.63 post-quantum vault stays Phase A. 0.1.64 does not migrate every legacy secret into LBV2 and does not claim TPM. The PQ post remains the reference: <a href="/en/blog/post-quantum-vault-0-1-63/">Post-Quantum Vault</a>.</p>
+
+  <p>Die anderen Pakete: <a href="/en/blog/daybreak-loopback-0-1-64/">1</a> · <a href="/en/blog/daybreak-secrets-0-1-64/">2</a> · <a href="/en/blog/daybreak-agent-0-1-64/">3</a> · <a href="/en/blog/daybreak-updates-0-1-64/">4</a>.</p>
+</main>
+<footer>
+  <div class="container footer-grid">
+    <div class="footer-brand">
+      <div class="logo">
+        <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="36" height="36">
+        <div><strong>Lastbrowser</strong><span>AI-Native Browser</span></div>
+      </div>
+      <p>The modern Chromium browser for Windows 10 &amp; 11 with native AI, 48 workflows and ConPTY terminal. 100% local-first.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Resources</h4>
+      <ul>
+        <li><a href="/en/blog/">Engineering blog</a></li>
+        <li><a href="/security/">Security whitepaper</a></li>
+        <li><a href="/en/privacy/">Privacy policy</a></li>
+        <li><a href="/en/changelog/">Changelog</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="container footer-bottom">
+    <div>&copy; 2026 Lastbrowser Project. Zero involuntary telemetry.</div>
+  </div>
+</footer>
+
+<script src="/assets/js/app.js?v=linux56-20261014"></script>
+</body>
+</html>
+

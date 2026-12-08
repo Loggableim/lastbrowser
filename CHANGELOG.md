@@ -5,6 +5,21 @@ The project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.1.64] - 2026-12-08 (Store candidate)
+
+### Security packages
+- **Loopback isolation:** Host allowlist, no SPA bearer in HTML, desktop session bootstrap, main-owned webview partitions, per-run authority, WebSocket Host/Origin/password gates.
+- **Secrets at rest:** space `mail.json` passwords as Fernet (`imap_pass_enc` / `smtp_pass_enc`), vault onboarding fails closed, Google Workspace credential files owner-only, config APIs omit expanded secrets, Gmail dashboard renders text.
+- **Agent authority:** MCP effectful tools need a bound approval, browser grants are session-scoped, browsing extensions stay off agent-execution partitions, delegate ACP accepts only opaque transport ids, integrated OpenCode requires a pinned digest.
+- **Supply chain and updates:** Linux auto-update verifies pinned GPG + `SHA256SUMS` before install; release job refuses to regenerate the Python hash lock; plugins reject `http`/`file` and require a pin when integrated; Chrome Web Store installs require a verified CRX3 whose key matches the requested id; webhook deliveries bind timestamp and delivery id; favicons are fetched inside the guest partition.
+- Engineering posts: `/blog/daybreak-loopback-0-1-64/`, `/blog/daybreak-secrets-0-1-64/`, `/blog/daybreak-agent-0-1-64/`, `/blog/daybreak-updates-0-1-64/` (DE) and the `/en/blog/` twins.
+
+### Store
+- App version `0.1.64` maps to MSIX `1.1.64.0`.
+- Packaging still stops until pinned Local-AI engines are staged. Partner Center upload is a separate step after that build.
+
+---
+
 ## [0.1.63] - 2026-12-08 (Store candidate)
 
 ### Features and fixes

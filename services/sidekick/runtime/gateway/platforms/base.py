@@ -43,6 +43,7 @@ class MessageEvent:
     message_type: MessageType = MessageType.TEXT
     raw: Optional[Dict[str, Any]] = None
     attachments: list = field(default_factory=list)
+    role_authorized: bool = False
 
     @property
     def source(self):
@@ -56,6 +57,11 @@ class MessageEvent:
             platform = Platform(self.platform)
         except (ValueError, ImportError):
             platform = Platform.LOCAL
+        guild_id = None
+        if isinstance(self.raw, dict):
+            raw_guild = self.raw.get("guild_id")
+            if raw_guild:
+                guild_id = str(raw_guild)
         return SessionSource(
             platform=platform,
             chat_id=self.chat_id,
@@ -65,6 +71,8 @@ class MessageEvent:
             user_name=self.user_name or None,
             thread_id=self.thread_id,
             message_id=self.message_id,
+            guild_id=guild_id,
+            role_authorized=bool(self.role_authorized),
         )
 
     def get_command(self) -> Optional[str]:

@@ -202,7 +202,8 @@ import { configureDrmWidevine, initializeCastlabsWidevine, type WidevineReadines
 import { appRendererUrl, installAppProtocolHandler, registerAppScheme } from './app-protocol.js';
 import { registerWindowControlIpc } from './window-controls.js';
 import { startPrimaryInstanceStartup } from './app-startup.js';
-import { hardenWebViewAttachment } from './webview-security.js';
+import { hardenWebViewAttachment, setMainOwnedShellPartitions } from './webview-security.js';
+import { computeSpacePartition } from './space-partition.js';
 import { IndependentController, independentIpcRequest } from './independent-controller.js';
 import { installSessionRequestPolicy } from './session-request-policy.js';
 import { independentApiRequest } from './sidekick-api.js';
@@ -1831,6 +1832,7 @@ startPrimaryInstanceStartup(gotSingleInstanceLock, registerAppScheme, () => app.
   });
   services = new SidecarServices(resolveServiceLayout(appResourcesDir(), undefined, process.env, process.platform, app.isPackaged));
   independentController = new IndependentController({
+    onShellPartitions: partitions => setMainOwnedShellPartitions(partitions),
     userDataDir: app.getPath('userData'),
     isShell: isTrustedShell,
     apiRequest: (operation, scope, payload, profile) => independentApiRequest(requireWebuiUrl(), operation,
@@ -1976,10 +1978,13 @@ app.on('web-contents-created', (_event, contents) => {
       if (isReservedAgentPartition(webPreferences.partition) || isReservedAgentPartition(params.partition)) {
         attachEvent.preventDefault(); return;
       }
-      hardenWebViewAttachment(
+      const allowed = hardenWebViewAttachment(
         webPreferences as unknown as Record<string, unknown>,
         params as Record<string, unknown>
       );
+      if (!allowed) {
+        attachEvent.preventDefault();
+      }
     });
   }
 });

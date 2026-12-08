@@ -158,6 +158,69 @@ def test_file_tools_confined_to_safe_root(monkeypatch, tmp_path):
     assert "Access denied" in denied_write or "outside" in denied_write.lower()
 
 
+def test_file_tools_fail_closed_without_safe_root(monkeypatch, tmp_path):
+    from runtime.file_safety import get_read_block_error, is_outside_safe_root, is_write_denied
+    from tools import file_tools
+
+    target = tmp_path / "anywhere.txt"
+    target.write_text("secret", encoding="utf-8")
+    monkeypatch.delenv("SIDEKICK_FILE_SAFE_ROOT", raising=False)
+    monkeypatch.delenv("SIDEKICK_WRITE_SAFE_ROOT", raising=False)
+
+    assert is_outside_safe_root(str(target)) is True
+    assert is_write_denied(str(target)) is True
+    assert get_read_block_error(str(target))
+    denied = json.loads(file_tools.read_file_tool(str(target)))
+    assert "error" in denied
+    assert "safe root" in denied["error"].lower() or "workspace" in denied["error"].lower()
+
+
+def test_native_api_requires_password_session_when_configured(client, monkeypatch):
+    from cli import web_server
+
+    monkeypatch.setattr("web.api.auth.is_auth_enabled", lambda: True)
+    monkeypatch.setattr("web.api.auth.verify_session", lambda _cookie: False)
+    response = client.get(
+        "/api/status",
+        headers={
+            "Host": "127.0.0.1",
+            "X-Sidekick-Session-Token": web_server._SESSION_TOKEN,
+        },
+    )
+    # /api/status is session-token public but still password-gated when auth is on.
+    assert response.status_code == 401
+    assert "password" in response.json()["detail"].lower()
+
+
+def test_discord_role_only_gateway_requires_role_authorized_flag():
+    """Role-only env must not authorize by itself; adapter attestation is required."""
+    run_py = (
+        Path(__file__).resolve().parents[1] / "runtime" / "gateway" / "run.py"
+    ).read_text(encoding="utf-8")
+    assert "role_authorized" in run_py
+    assert 'and os.getenv("DISCORD_ALLOWED_ROLES", "").strip()' not in run_py
+    assert "Merely\n        # configuring DISCORD_ALLOWED_ROLES must never authorize everyone" in run_py or (
+        "must never authorize everyone" in run_py
+    )
+
+
+def test_discord_adapter_fails_closed_on_empty_role_allowlist(monkeypatch):
+    from gateway.platforms.discord import DiscordAdapter
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("DISCORD_ALLOWED_ROLES", "moderators,admins")
+    monkeypatch.delenv("DISCORD_ALLOWED_USERS", raising=False)
+    adapter = DiscordAdapter(config=SimpleNamespace(token="x"))
+    admitted, role_authorized = adapter._is_allowed_user(
+        "42",
+        author=SimpleNamespace(roles=[SimpleNamespace(id=1)], guild=SimpleNamespace(id=7)),
+        guild=SimpleNamespace(id=7, get_member=lambda _uid: None),
+        is_dm=False,
+    )
+    assert admitted is False
+    assert role_authorized is False
+
+
 def test_execute_code_sandbox_blocks_subprocess_and_os_system(tmp_path):
     from tools.execute_code_sandbox import install_guards
 

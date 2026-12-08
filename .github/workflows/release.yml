@@ -133,9 +133,11 @@ jobs:
       - name: Verify staged Local AI engines
         run: npm --workspace apps/desktop run verify:local-ai
 
-      - name: Install the Artifact Signing client module
+      - name: Install hash-pinned Artifact Signing client module
         shell: pwsh
-        run: Install-Module -Name TrustedSigning -RequiredVersion '0.5.3' -Scope CurrentUser -Repository PSGallery -Force
+        run: |
+          # No signing credentials in this step — only a SHA-256-pinned nupkg install.
+          & "$env:GITHUB_WORKSPACE/apps/desktop/scripts/install-trusted-signing.ps1"
 
       - name: Package Windows installers with VMP signing
         shell: pwsh
@@ -155,6 +157,9 @@ jobs:
           RELEASE_CHANNEL: ${{ steps.release-channel.outputs.channel }}
           RELEASE_TYPE: ${{ steps.release-channel.outputs.prerelease == 'true' && 'prerelease' || 'release' }}
         run: |
+          if (-not $env:LASTBROWSER_TRUSTED_SIGNING_MODULE -or -not (Test-Path -LiteralPath $env:LASTBROWSER_TRUSTED_SIGNING_MODULE)) {
+            throw 'Pinned TrustedSigning module missing before credentialed packaging.'
+          }
           $config = (Get-Content 'apps/desktop/package.json' -Raw | ConvertFrom-Json).build
           $config | Add-Member -NotePropertyName forceCodeSigning -NotePropertyValue $true -Force
           $config.win.signAndEditExecutable = $true

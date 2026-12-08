@@ -48,6 +48,14 @@ class DiscordAdapter(BasePlatformAdapter):
         self._require_mention = _env_flag("DISCORD_REQUIRE_MENTION", default=False)
         self._allowed_channels = _csv_set(os.getenv("DISCORD_ALLOWED_CHANNELS", ""))
         self._ignored_channels = _csv_set(os.getenv("DISCORD_IGNORED_CHANNELS", ""))
+        self._allowed_user_ids = _csv_set(os.getenv("DISCORD_ALLOWED_USERS", ""))
+        # Numeric Discord snowflake role IDs only — names / wildcards are ignored.
+        self._allowed_role_ids = {
+            int(part)
+            for part in _csv_set(os.getenv("DISCORD_ALLOWED_ROLES", ""))
+            if part.isdigit()
+        }
+        self._roles_env_configured = bool(os.getenv("DISCORD_ALLOWED_ROLES", "").strip())
 
     @property
     def fatal_error_retryable(self) -> bool:
@@ -168,6 +176,73 @@ class DiscordAdapter(BasePlatformAdapter):
             error=result.get("error") or "Discord send failed",
         )
 
+    def _is_allowed_user(
+        self,
+        user_id: str,
+        author: Any = None,
+        *,
+        guild: Any = None,
+        is_dm: bool = False,
+    ) -> tuple[bool, bool]:
+        """Return ``(admitted, role_authorized)`` for Discord ingress.
+
+        Role checks are guild-scoped. DMs never gain access from roles unless
+        ``discord.dm_role_auth_guild`` names one trusted guild. Configuring
+        ``DISCORD_ALLOWED_ROLES`` with zero valid numeric IDs fails closed.
+        """
+        allowed_users = getattr(self, "_allowed_user_ids", set()) or set()
+        allowed_roles = getattr(self, "_allowed_role_ids", set()) or set()
+        roles_env_configured = bool(getattr(self, "_roles_env_configured", False))
+        has_users = bool(allowed_users)
+        has_roles = bool(allowed_roles)
+
+        if roles_env_configured and not has_roles:
+            # Misconfigured role allowlist (e.g. names instead of snowflakes).
+            return False, False
+
+        if has_users and ("*" in allowed_users or user_id in allowed_users):
+            return True, False
+
+        if not has_roles:
+            # No role allowlist — admission left to gateway user allowlists /
+            # pairing / allow-all flags. Do not claim role authorization.
+            return (not has_users and not roles_env_configured), False
+
+        if is_dm or guild is None:
+            dm_guild_id = _read_dm_role_auth_guild()
+            if dm_guild_id is None or self._client is None:
+                return False, False
+            dm_guild = self._client.get_guild(dm_guild_id)
+            if dm_guild is None:
+                return False, False
+            if self._guild_member_has_role(dm_guild, user_id, allowed_roles):
+                return True, True
+            return False, False
+
+        direct_roles = getattr(author, "roles", None) if author is not None else None
+        author_guild = getattr(author, "guild", None)
+        if direct_roles and (author_guild is None or getattr(author_guild, "id", None) == getattr(guild, "id", None)):
+            if any(getattr(role, "id", None) in allowed_roles for role in direct_roles):
+                return True, True
+        if self._guild_member_has_role(guild, user_id, allowed_roles):
+            return True, True
+        return False, False
+
+    @staticmethod
+    def _guild_member_has_role(guild: Any, user_id: str, allowed_roles: set[int]) -> bool:
+        if guild is None or not allowed_roles:
+            return False
+        try:
+            member_id = int(user_id)
+        except (TypeError, ValueError):
+            return False
+        get_member = getattr(guild, "get_member", None)
+        member = get_member(member_id) if callable(get_member) else None
+        if member is None:
+            return False
+        roles = getattr(member, "roles", None) or []
+        return any(getattr(role, "id", None) in allowed_roles for role in roles)
+
     async def _on_message(self, message: Any) -> None:
         from runtime.memory_policy import read_policy
         if not read_policy(getattr(self, "_policy_home", None))["discord_agents_enabled"]:
@@ -185,8 +260,22 @@ class DiscordAdapter(BasePlatformAdapter):
         if self._allowed_channels and channel_id not in self._allowed_channels:
             return
 
+        guild = getattr(message, "guild", None)
+        is_dm = guild is None
+        user_id = str(getattr(author, "id", "") or "")
+        admitted, role_authorized = self._is_allowed_user(
+            user_id, author, guild=guild, is_dm=is_dm
+        )
+        # When a role or user allowlist is configured, drop unauthorized
+        # messages at the adapter so they never reach gateway auth as allow-all.
+        roles_or_users = bool(getattr(self, "_allowed_role_ids", None)) or bool(
+            getattr(self, "_allowed_user_ids", None)
+        ) or bool(getattr(self, "_roles_env_configured", False))
+        if roles_or_users and not admitted:
+            return
+
         content = str(getattr(message, "content", "") or "")
-        if self._require_mention and getattr(message, "guild", None) is not None:
+        if self._require_mention and guild is not None:
             user = getattr(self._client, "user", None)
             mentioned = user is not None and user in getattr(message, "mentions", [])
             if not mentioned:
@@ -198,7 +287,7 @@ class DiscordAdapter(BasePlatformAdapter):
         event = MessageEvent(
             platform="discord",
             chat_id=channel_id,
-            user_id=str(getattr(author, "id", "") or ""),
+            user_id=user_id,
             message_id=str(getattr(message, "id", "") or ""),
             text=content,
             thread_id=_thread_id_for_message(message),
@@ -208,13 +297,12 @@ class DiscordAdapter(BasePlatformAdapter):
                 or getattr(author, "name", "")
                 or ""
             ),
-            chat_type="dm" if getattr(message, "guild", None) is None else "group",
+            chat_type="dm" if is_dm else "group",
             message_type=MessageType.TEXT,
             raw={
-                "guild_id": str(
-                    getattr(getattr(message, "guild", None), "id", "") or ""
-                )
+                "guild_id": str(getattr(guild, "id", "") or "")
             },
+            role_authorized=bool(role_authorized),
         )
         await self._msg_handler(event)
 
@@ -233,6 +321,23 @@ def _env_flag(name: str, *, default: bool) -> bool:
     if raw is None:
         return default
     return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _read_dm_role_auth_guild() -> Optional[int]:
+    """Opt-in guild ID for Discord DM role auth; unset/invalid → fail closed."""
+    try:
+        from cli.config import load_config
+
+        raw = (load_config().get("discord") or {}).get("dm_role_auth_guild", "")
+    except Exception:
+        return None
+    text = str(raw or "").strip()
+    if not text or text == "0" or not text.isdigit():
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
 
 
 def _thread_id_for_message(message: Any) -> Optional[str]:

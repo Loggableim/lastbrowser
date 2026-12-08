@@ -1662,14 +1662,48 @@ async def csrf_origin_middleware(request: Request, call_next):
 
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
-    """Require the session token on all /api/ routes except the public list."""
+    """Require the session token on all /api/ routes except the public list.
+
+    When a WebUI password is configured, the ephemeral SPA bootstrap token alone
+    must not unlock native FastAPI routes: callers also need a password login
+    session cookie (same gate as the legacy ``check_auth`` path).
+    """
     path = request.url.path
-    if path.startswith("/api/") and path not in _PUBLIC_API_PATHS:
-        if not _has_valid_session_token(request):
+    if path.startswith("/api/"):
+        try:
+            from web.api.auth import (
+                COOKIE_NAME,
+                PUBLIC_PATHS,
+                is_auth_enabled,
+                verify_session,
+            )
+        except Exception:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "Authentication subsystem unavailable"},
+            )
+
+        # Auth login/status stay reachable without the SPA bootstrap token so the
+        # password gate can be satisfied; other public probe paths keep the
+        # existing session-token exemption list.
+        session_exempt = path in _PUBLIC_API_PATHS or path in PUBLIC_PATHS
+        if not session_exempt and not _has_valid_session_token(request):
             return JSONResponse(
                 status_code=401,
                 content={"detail": "Unauthorized"},
             )
+        if is_auth_enabled() and path not in PUBLIC_PATHS:
+            cookie_value = request.cookies.get(COOKIE_NAME)
+            if not cookie_value or not verify_session(cookie_value):
+                return JSONResponse(
+                    status_code=401,
+                    content={
+                        "detail": (
+                            "Password-authenticated WebUI session required. "
+                            "The ephemeral SPA session token alone is not sufficient."
+                        )
+                    },
+                )
     return await call_next(request)
 
 

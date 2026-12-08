@@ -78,8 +78,8 @@ describe('GitHub release auto-update flow', () => {
     expect(workflow).toContain('contents: write');
     expect(workflow).toContain('needs: windows');
     expect(workflow).toContain("if: needs.windows.result == 'success' && startsWith(github.ref, 'refs/tags/v')");
-    expect(workflow).toContain('actions/upload-artifact@v4');
-    expect(workflow).toContain('actions/download-artifact@v4');
+    expect(workflow).toMatch(/actions\/upload-artifact@[0-9a-f]{40}/);
+    expect(workflow).toMatch(/actions\/download-artifact@[0-9a-f]{40}/);
     expect(workflow).toContain('token: ${{ secrets.GITHUB_TOKEN }}');
     expect(workflow).toContain('npm --workspace apps/desktop run prepare:python');
     expect(workflow).not.toContain('build:installer-assets');
@@ -94,7 +94,7 @@ describe('GitHub release auto-update flow', () => {
     const setupIndex = workflow.indexOf('- name: Setup Node');
     const runtimeIndex = workflow.indexOf('- name: Prepare Python runtime');
     const desktopBuildIndex = workflow.indexOf('- name: Build desktop application');
-    const signingToolsIndex = workflow.indexOf('- name: Install the Artifact Signing client module');
+    const signingToolsIndex = workflow.indexOf('- name: Install hash-pinned Artifact Signing client module');
     const buildIndex = workflow.indexOf('- name: Package Windows installers with VMP signing');
     const inventoryIndex = workflow.indexOf('- name: Require exactly the expected Windows executables');
     const metadataIndex = workflow.indexOf('- name: Refresh signed installer checksum and differential blockmap');
@@ -117,7 +117,15 @@ describe('GitHub release auto-update flow', () => {
     const dependencyAndTestSteps = workflow.slice(setupIndex, buildIndex);
     expect(dependencyAndTestSteps).not.toContain('secrets.');
     expect(dependencyAndTestSteps).not.toMatch(/\b(?:AZURE_|EVS_)[A-Z_]+\b/);
-    expect(dependencyAndTestSteps).toContain("Install-Module -Name TrustedSigning -RequiredVersion '0.5.3'");
+    expect(dependencyAndTestSteps).toContain('install-trusted-signing.ps1');
+    expect(dependencyAndTestSteps).not.toContain('Install-Module -Name TrustedSigning');
+    expect(dependencyAndTestSteps).not.toContain('Repository PSGallery');
+    const installScript = readFileSync(
+      path.join(repoRoot, 'apps', 'desktop', 'scripts', 'install-trusted-signing.ps1'),
+      'utf8'
+    );
+    expect(installScript).toContain('8E9FBB4791AA85307D819E2C178D2449138893521C5A4FFF3D343AB01DB542D1');
+    expect(installScript).not.toContain('Install-Module -Name TrustedSigning');
     expect(workflow).not.toContain('vendor/local-ai');
     const buildJob = workflow.slice(workflow.indexOf('\n  windows:'), publishJobIndex);
     expect(buildJob).toContain('contents: read');

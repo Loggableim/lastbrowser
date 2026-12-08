@@ -91,10 +91,14 @@ def get_safe_file_root() -> Optional[str]:
 
 
 def is_outside_safe_root(path: str, *, root: Optional[str] = None) -> bool:
-    """True when *path* resolves outside the active safe file root."""
+    """True when *path* resolves outside the active safe file root.
+
+    Fail closed: when no safe-root context is configured, every path is treated
+    as outside the workspace so agent file tools cannot read the whole FS.
+    """
     safe_root = root if root is not None else get_safe_file_root()
     if not safe_root:
-        return False
+        return True
     resolved = os.path.realpath(os.path.expanduser(str(path)))
     return not (resolved == safe_root or resolved.startswith(safe_root + os.sep))
 
@@ -119,6 +123,12 @@ def is_write_denied(path: str) -> bool:
 def get_read_block_error(path: str) -> Optional[str]:
     """Return an error message when a read targets internal or out-of-workspace files."""
     resolved = Path(path).expanduser().resolve()
+    if not get_safe_file_root():
+        return (
+            f"Access denied: {path} cannot be read because no workspace safe root "
+            "is configured (SIDEKICK_FILE_SAFE_ROOT / SIDEKICK_WRITE_SAFE_ROOT). "
+            "File tools fail closed without an active workspace."
+        )
     if is_outside_safe_root(str(resolved)):
         return (
             f"Access denied: {path} is outside the active workspace. "

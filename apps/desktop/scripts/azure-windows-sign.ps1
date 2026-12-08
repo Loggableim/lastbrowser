@@ -1,7 +1,13 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-Import-Module TrustedSigning -RequiredVersion '0.5.3'
+# Import only the hash-pinned local module path prepared by install-trusted-signing.ps1.
+# Never fall back to a live PSGallery Install-Module while signing credentials are present.
+$moduleManifest = $env:LASTBROWSER_TRUSTED_SIGNING_MODULE
+if (-not $moduleManifest -or -not (Test-Path -LiteralPath $moduleManifest)) {
+    throw 'Pinned TrustedSigning module path missing. Run install-trusted-signing.ps1 before signing.'
+}
+Import-Module -Name $moduleManifest
 $target = $env:LASTBROWSER_SIGNING_TARGET
 $signingOptions = @{
     Endpoint = $env:AZURE_TRUSTED_SIGNING_ENDPOINT

@@ -439,6 +439,32 @@ def _run_in_terminal(session: dict, command: str, timeout: int = 120) -> dict:
         })
         return {"output": msg, "exit_code": 2}
 
+    # Hardline floor even for authenticated UI-submitted commands. Prompt-
+    # injected agent terminal calls use tools.approval separately; this path
+    # is the user-typed workspace command box and must never wipe the disk.
+    try:
+        from tools.approval import detect_hardline_command, requires_explicit_destructive_approval
+
+        is_hardline, hardline_desc = detect_hardline_command(command)
+        if is_hardline or requires_explicit_destructive_approval(command):
+            msg = (
+                f"BLOCKED: {hardline_desc or 'destructive command requires explicit approval'}\n"
+            )
+            session["events"][-1]["output"] = msg
+            session["events"][-1]["exit_code"] = 126
+            session["event_queue"].put({
+                "type": "error", "data": msg, "session_id": session["id"],
+            })
+            return {"output": msg, "exit_code": 126}
+    except Exception as exc:
+        msg = f"Approval gate failed closed: {exc}\n"
+        session["events"][-1]["output"] = msg
+        session["events"][-1]["exit_code"] = 126
+        session["event_queue"].put({
+            "type": "error", "data": msg, "session_id": session["id"],
+        })
+        return {"output": msg, "exit_code": 126}
+
     try:
         process = subprocess.Popen(
             argv, shell=False,

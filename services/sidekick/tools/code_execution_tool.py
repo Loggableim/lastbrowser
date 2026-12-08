@@ -1193,16 +1193,12 @@ def execute_code(
         # with a C/POSIX locale (containers, minimal base images).
         child_env["PYTHONIOENCODING"] = "utf-8"
         child_env["PYTHONUTF8"] = "1"
-        # Ensure the sidekick-agent root is importable in the sandbox so
-        # repo-root modules are available to child scripts.  We also prepend
-        # the staging tmpdir so ``from sidekick_tools import ...`` resolves even
-        # when the subprocess CWD is not tmpdir (project mode).
-        _sidekick_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        _existing_pp = child_env.get("PYTHONPATH", "")
-        _pp_parts = [tmpdir, _sidekick_root]
-        if _existing_pp:
-            _pp_parts.append(_existing_pp)
-        child_env["PYTHONPATH"] = os.pathsep.join(_pp_parts)
+        # Staging tmpdir only: the child must resolve ``sidekick_tools`` and the
+        # sandbox runner, but must NOT inherit the full Sidekick tree (that
+        # would re-expose host modules and credentials to prompt-injected
+        # scripts).
+        _tools_dir = os.path.dirname(os.path.abspath(__file__))
+        child_env["PYTHONPATH"] = os.pathsep.join([tmpdir, _tools_dir])
         # Inject user's configured timezone so datetime.now() in sandboxed
         # code reflects the correct wall-clock time.  Only TZ is set —
         # SIDEKICK_TIMEZONE is an internal Sidekick setting and must not leak
@@ -1229,8 +1225,10 @@ def execute_code(
         _child_cwd = _resolve_child_cwd(_mode, tmpdir)
         _script_path = os.path.join(tmpdir, "script.py")
 
+        # Run through the sandbox runner so os.system / subprocess / ctypes
+        # are blocked inside the child (Daybreak High: execute_code escape).
         proc = subprocess.Popen(
-            [_child_python, _script_path],
+            [_child_python, "-m", "execute_code_sandbox", _script_path],
             cwd=_child_cwd,
             env=child_env,
             stdout=subprocess.PIPE,

@@ -188,6 +188,13 @@ declare global {
   namespace JSX {
     type Element = ReactTypes.JSX.Element;
   }
+
+  namespace React {
+    interface WebViewHTMLAttributes<T> {
+      /** Electron lowercases custom attrs; main reads params.tabid on will-attach-webview. */
+      tabid?: string;
+    }
+  }
 }
 
 declare global {

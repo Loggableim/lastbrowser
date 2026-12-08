@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Engineering Blog – Lastbrowser</title>
+<meta name="description" content="Technical deep dives into Lastbrowser architecture: ConPTY, local-first AI, Widevine DRM, and post-quantum vault security.">
+<meta property="og:title" content="Lastbrowser Engineering Blog">
+<meta property="og:description" content="Engineering articles on ConPTY, local-first AI, Widevine DRM, and post-quantum at-rest crypto.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://lastbrowser.com/en/blog/">
+<meta property="og:image" content="https://lastbrowser.com/assets/logos/lastbrowser-logo-primary-dark-card.png">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="canonical" href="https://lastbrowser.com/en/blog/">
+<link rel="alternate" hreflang="de" href="https://lastbrowser.com/blog/">
+<link rel="alternate" hreflang="en" href="https://lastbrowser.com/en/blog/">
+<link rel="alternate" hreflang="x-default" href="https://lastbrowser.com/blog/">
+
+<link rel="preload" href="/assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/css/main.css">
+<link rel="stylesheet" href="/assets/css/components.css">
+<link rel="stylesheet" href="/assets/css/comparison.css">
+<link rel="stylesheet" href="/assets/css/docs.css">
+<script src="/assets/js/theme.js"></script>
+</head>
+<body>
+<a href="#main" class="skip-link">Skip to content</a>
+
+<nav>
+  <div class="container inner">
+    <a href="/en/" class="logo">
+      <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="40" height="40">
+      <div><strong>Lastbrowser</strong><span>Engineering Blog</span></div>
+    </a>
+    <div class="nav-links">
+      <a href="/en/features/">Features</a>
+      <a href="/spaces/">Spaces</a>
+      <a href="/docs/terminal/">Terminal</a>
+      <a href="/hub/">MCP Hub</a>
+      <a href="/en/blog/" class="active">Blog</a>
+      <a href="/en/enterprise/">Enterprise</a>
+      <a href="/en/download/">Download</a>
+    </div>
+    <div class="nav-actions">
+      <div class="lang-picker">
+        <button class="lang-btn" aria-label="Choose language">🇬🇧 EN ▾</button>
+        <div class="lang-menu">
+          <a href="/blog/" data-lang="de">🇩🇪 Deutsch</a>
+          <a href="/en/blog/" class="active" data-lang="en">🇬🇧 English</a>
+        </div>
+      </div>
+      <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme">☀️</button>
+      <a href="/en/download/" class="btn btn-primary btn-sm">Download</a>
+      <button class="mobile-toggle" aria-label="Open menu">☰</button>
+    </div>
+  </div>
+</nav>
+
+<main id="main" class="container" style="padding: 60px 0 80px;">
+  <div class="section-header">
+    <div class="pill-badge">Engineering deep dives</div>
+    <h1>Lastbrowser <span class="grad">Engineering Blog</span></h1>
+    <p>Architecture decisions, security hardening, and local-first privacy.</p>
+  </div>
+
+  <div class="blog-grid">
+    <a href="/en/blog/post-quantum-vault-0-1-63/" class="blog-card" style="text-decoration:none;color:inherit;">
+      <article class="blog-card-body">
+        <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Privacy &amp; Security</span>
+        <h3>Post-Quantum at rest — vault crypto and Daybreak hardening in 0.1.63</h3>
+        <p>
+          Why Lastbrowser invests PQ work in local secrets (not custom TLS), how suite <code>lb-pq-v1</code> combines ML-KEM-768 + X25519 with dual AEAD, and which Critical/High Daybreak patches ship in the Store candidate.
+        </p>
+        <div class="blog-meta">
+          <span>📅 8 December 2026</span>
+          <span>·</span>
+          <span>⏱️ 18 min read</span>
+        </div>
+      </article>
+    </a>
+
+    <article class="blog-card">
+      <div class="blog-card-body">
+        <span class="badge badge-purple" style="align-self:flex-start;margin-bottom:12px;">Architecture</span>
+        <h3>Why Chromium + ConPTY is the right duo for Windows developers</h3>
+        <p>
+          How Lastbrowser embeds native Windows ConPTY via node-pty into the Electron shell — including IPC and Terminal Doctor analysis.
+        </p>
+        <div class="blog-meta">
+          <span>📅 28 September 2026</span>
+          <span>·</span>
+          <span>⏱️ 6 min read</span>
+        </div>
+      </div>
+    </article>
+
+    <article class="blog-card">
+      <div class="blog-card-body">
+        <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Privacy &amp; Security</span>
+        <h3>Local-first AI: why browser data must stay on your PC</h3>
+        <p>
+          Contracts, mail, statements and passwords flow through the browser. Why Lastbrowser prioritizes local Ollama and OS-backed secret storage.
+        </p>
+        <div class="blog-meta">
+          <span>📅 22 September 2026</span>
+          <span>·</span>
+          <span>⏱️ 8 min read</span>
+        </div>
+      </div>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="container footer-bottom">
+    <div>&copy; 2026 Lastbrowser Project. Zero involuntary telemetry.</div>
+  </div>
+</footer>
+
+<script src="/assets/js/app.js?v=linux56-20261014"></script>
+</body>
+</html>

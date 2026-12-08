@@ -90,9 +90,9 @@
 
   <div class="feature-card" style="margin-bottom: 30px;">
     <div class="fc-icon purple">🔑</div>
-    <h3>2. Lokale DPAPI-Verschlüsselung</h3>
+    <h3>2. Lokale DPAPI-Verschlüsselung &amp; Post-Quantum Vault</h3>
     <p>
-      Sensible Zugangsdaten werden lokal in <code>%APPDATA%\Lastbrowser</code> geschützt. Details zur Speicherung hängen vom jeweiligen Zugangstyp und der konfigurierten Integration ab.
+      Sensible Zugangsdaten werden lokal in <code>%APPDATA%\Lastbrowser</code> geschützt. Provider-Keys und weitere Secrets können at-rest mit der hybriden Suite <code>lb-pq-v1</code> (ML-KEM-768 + X25519, Dual-AEAD, LBV2-Blobs) im Crypto Core gesiegelt werden; TLS bleibt Chromium. Technische Vertiefung: <a href="/blog/post-quantum-vault-0-1-63/">Post-Quantum Vault in 0.1.63</a>.
     </p>
   </div>
 

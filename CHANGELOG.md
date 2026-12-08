@@ -12,8 +12,15 @@ The project adheres to [Semantic Versioning](https://semver.org/).
 - Fail closed before Windows packaging when pinned Local-AI engines are not staged under `apps/desktop/runtime/local-ai` (partial carry from draft PR #376).
 - Keep package version aligned for a Microsoft Store-oriented release beyond published `v0.1.60` and `beta-0.1.62-rc2`.
 
+### Security (Daybreak + PQ Vault Phase A)
+- Hybrid post-quantum vault suite `lb-pq-v1` (ML-KEM-768 + X25519, dual AEAD, LBV2 blobs, capability IPC); provider keys seal under `%APPDATA%\Lastbrowser\vault\`.
+- Close Critical loopback/DNS-rebinding path to Sidekick commands; harden approval, file safe-root, `execute_code` sandbox, delegation, SPA password gate, webview partitions, CWS CRX3 verify, plugin/favicon/signing supply-chain controls.
+- Windows distribution is Store/MSIX-first; legacy remote `irm|iex` bootstrap neutralized.
+- Engineering deep-dive: `/blog/post-quantum-vault-0-1-63/` (DE) and `/en/blog/post-quantum-vault-0-1-63/` (EN).
+
 ### Verification
-- See the `release/0.1.63` PR checks and local `npm run verify:store` / desktop test results.
+- `npm run verify:store` — 36 pass / 0 fail (warnings: provisional screenshots; no MSIX attached yet).
+- See PR #388 / #389 / #390 on `release/0.1.63`.
 
 ---
 

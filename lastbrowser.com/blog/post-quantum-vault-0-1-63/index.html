@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Post-Quantum Vault &amp; Daybreak-Härtung in 0.1.63 – Lastbrowser Tech-Magazin</title>
+<meta name="description" content="Tiefgang: Warum Lastbrowser at-rest hybrid mit ML-KEM-768 + X25519 schützt, wie der Crypto Core und LBV2 funktionieren, und welche Daybreak-Critical/High-Patches in 0.1.63 landen.">
+<meta property="og:title" content="Post-Quantum Vault &amp; Daybreak-Härtung – Lastbrowser 0.1.63">
+<meta property="og:description" content="Hybrid PQ at-rest (lb-pq-v1), Capability-IPC, Dual-AEAD und die Security-Patches aus dem Daybreak-Audit.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://lastbrowser.com/blog/post-quantum-vault-0-1-63/">
+<meta property="og:image" content="https://lastbrowser.com/assets/logos/lastbrowser-logo-primary-dark-card.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="canonical" href="https://lastbrowser.com/blog/post-quantum-vault-0-1-63/">
+<link rel="alternate" hreflang="de" href="https://lastbrowser.com/blog/post-quantum-vault-0-1-63/">
+<link rel="alternate" hreflang="en" href="https://lastbrowser.com/en/blog/post-quantum-vault-0-1-63/">
+<link rel="alternate" hreflang="x-default" href="https://lastbrowser.com/blog/post-quantum-vault-0-1-63/">
+
+<link rel="preload" href="/assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/css/main.css">
+<link rel="stylesheet" href="/assets/css/components.css">
+<link rel="stylesheet" href="/assets/css/comparison.css">
+<link rel="stylesheet" href="/assets/css/docs.css">
+<script src="/assets/js/theme.js"></script>
+</head>
+<body>
+<a href="#main" class="skip-link">Zum Inhalt springen</a>
+
+<nav>
+  <div class="container inner">
+    <a href="/" class="logo">
+      <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="40" height="40">
+      <div><strong>Lastbrowser</strong><span>Tech-Magazin</span></div>
+    </a>
+    <div class="nav-links">
+      <a href="/features/">Features</a>
+      <a href="/spaces/">Spaces</a>
+      <a href="/docs/terminal/">Terminal</a>
+      <a href="/hub/">MCP Hub</a>
+      <a href="/blog/" class="active">Magazin</a>
+      <a href="/enterprise/">Enterprise</a>
+      <a href="/download/">Download</a>
+    </div>
+    <div class="nav-actions">
+      <div class="lang-picker">
+        <button class="lang-btn" aria-label="Sprache wählen">🇩🇪 DE ▾</button>
+        <div class="lang-menu">
+          <a href="/blog/post-quantum-vault-0-1-63/" class="active" data-lang="de">🇩🇪 Deutsch</a>
+          <a href="/en/blog/post-quantum-vault-0-1-63/" data-lang="en">🇬🇧 English</a>
+        </div>
+      </div>
+      <button class="theme-toggle" onclick="toggleTheme()" aria-label="Design umschalten">☀️</button>
+      <a href="/download/" class="btn btn-primary btn-sm">Download</a>
+      <button class="mobile-toggle" aria-label="Menü öffnen">☰</button>
+    </div>
+  </div>
+</nav>
+
+<main id="main" class="container-narrow" style="padding: 60px 0 90px;">
+  <div class="breadcrumbs" style="margin-bottom: 24px;">
+    <a href="/">Home</a> <span>/</span> <a href="/blog/">Tech-Magazin</a> <span>/</span> <span class="current">Post-Quantum Vault 0.1.63</span>
+  </div>
+
+  <div class="pill-badge">Privacy &amp; Security · Store Candidate 0.1.63</div>
+  <h1 style="margin: 16px 0 12px;">Post-Quantum <span class="grad">at rest</span> — und warum der Browser-Vault wichtiger ist als „noch ein TLS“</h1>
+  <p class="lead" style="margin-bottom: 18px;">
+    Mit dem Store-Kandidaten <strong>0.1.63</strong> landet Lastbrowser einen hybriden Post-Quantum-Crypto-Core für lokale Secrets — und gleichzeitig eine Reihe harter Security-Patches aus dem Daybreak-/Codex-Audit. Dieser Beitrag erklärt Bedrohungsmodell, Suite <code>lb-pq-v1</code>, Architektur und die konkreten Fixes.
+  </p>
+  <p class="blog-meta" style="margin-bottom: 40px;">
+    <span>📅 8. Dezember 2026</span>
+    <span>·</span>
+    <span>⏱️ ca. 18 Min. Lesezeit</span>
+    <span>·</span>
+    <span>Branch <code>release/0.1.63</code></span>
+  </p>
+
+  <h2>1. Das eigentliche Problem: Harvest now, decrypt later — lokal</h2>
+  <p>
+    Die öffentliche Debatte um Post-Quantum-Kryptografie dreht sich oft um TLS und VPNs. Für einen <em>local-first</em> Browser ist das nur die halbe Wahrheit. Chromium und Electron übernehmen Transport-Sicherheit ohnehin; Lastbrowser baut keinen eigenen TLS-Stack. Was wir schützen müssen, sind die Dinge, die <strong>Jahre</strong> auf der Festplatte liegen können: Provider-API-Keys, Space-Schlüsselmaterial, Passwort-Vault-Einträge, Backup-Exporte.
+  </p>
+  <p>
+    Ein Angreifer, der heute ein Profilverzeichnis oder ein Backup kopiert, braucht keine Quantenrechner in Echtzeit. Er braucht nur Zeit. Klassische asymmetische Wrap-Verfahren (und schlecht gewählte Key-Hierarchien) sind genau das Angriffsziel von „harvest now, decrypt later“. Deshalb investieren wir die PQ-Arbeit dort, wo Ciphertext-Blobs at-rest liegen — nicht in Marketing-Claims über „PQ-Browsing“.
+  </p>
+
+  <h2>2. Leitidee: Crypto Core, keine Rohkeys im Renderer</h2>
+  <p>
+    Der Vault folgt einer klaren Vertrauensgrenze:
+  </p>
+  <ul>
+    <li><strong>Electron Main / Crypto Core</strong> hält Rohkeys und führt Seal/Unseal aus.</li>
+    <li><strong>Renderer und Sidekick</strong> sehen keine Rohsecrets — nur kurzlebige Capabilities (Zweck, TTL, Session).</li>
+    <li>Auf Disk liegen ausschließlich versionierte Ciphertext-Blobs unter <code>%APPDATA%\Lastbrowser\vault\</code>.</li>
+    <li>TLS/PQ-TLS bleibt Chromium/Electron.</li>
+  </ul>
+  <div class="code-block">
+    <div class="code-header"><span>Architektur (vereinfacht)</span></div>
+    <pre>Renderer / Sidekick          IPC (Capabilities only)         Crypto Core
+(untrusted)           ←─────────────────────────────→   Electron main
+                                                         + DeviceRoot seal
+                                                              │
+                                                              ▼
+                                                    %APPDATA%\Lastbrowser\vault\
+                                                    (LBV2 blobs only)</pre>
+  </div>
+
+  <h2>3. Suite <code>lb-pq-v1</code>: hybrid, dual, fail-closed</h2>
+  <p>
+    Die verbindliche Suite heißt <code>lb-pq-v1</code>. Hybrid bedeutet: klassisch und post-quantum müssen <em>beide</em> halten.
+  </p>
+  <div class="feature-card" style="margin-bottom: 20px;">
+    <h3>Algorithmen</h3>
+    <ul>
+      <li><strong>KEM:</strong> ML-KEM-768 + X25519 (beide Pflicht)</li>
+      <li><strong>KDF:</strong> HKDF-SHA-384</li>
+      <li><strong>AEAD:</strong> Dual — innen XChaCha20-Poly1305, außen AES-256-GCM (optionaler Fallback <code>single:chacha</code>)</li>
+      <li><strong>Passphrase:</strong> Argon2id (64&nbsp;MiB, t=3, p=4)</li>
+      <li><strong>Signaturen (separat, Updates/Skills):</strong> Ed25519 + ML-DSA-65 hybrid</li>
+    </ul>
+  </div>
+  <p>
+    Dual-AEAD ist Defense-in-Depth: Nation-State-Misstrauen gegenüber einer einzelnen Primitive. Das PQ-Stück steckt im hybriden Wrap/KEM um den VaultMaster — nicht in „AES durch Kyber ersetzen“.
+  </p>
+
+  <h2>4. Key-Hierarchie und Blob-Format LBV2</h2>
+  <p>
+    DeviceRoot (32 Byte) verankert die Identität. Phase&nbsp;A siegelt ihn mit Electron <code>safeStorage</code> / DPAPI; TPM-2.0-NV-Seal ist Phase&nbsp;B/C. Daraus wird VaultMaster hybrid gewrappt; Domain-Keys entstehen lazy per HKDF:
+  </p>
+  <div class="code-block">
+    <div class="code-header"><span>Domain keys</span></div>
+    <pre>k_passwords    = HKDF(VM, "lb/v1/passwords")
+k_providers    = HKDF(VM, "lb/v1/providers")
+k_spaces/{id}  = HKDF(VM, "lb/v1/spaces/"+id)
+k_backup       = HKDF(VM, "lb/v1/backup")
+k_caps         = HKDF(VM, "lb/v1/capabilities")</pre>
+  </div>
+  <p>
+    Blobs tragen die Magic <code>LBV2</code>, Suite-ID, Kind (Provider, Space, Password, Backup, Capability, Unlock-Policy), Key-ID, Epoch, hybrides KEM-Ciphertext, Nonces, AAD-Hash und Dual-Tags. Canonical AAD (sortierte JSON-Keys) fließt in SHA-384 und in die AEAD-Authentifizierung — Tampering scheitert fail-closed.
+  </p>
+
+  <h2>5. Capabilities statt <code>get_raw_key</code></h2>
+  <p>
+    Die IPC-Vertragsfläche erlaubt unter anderem <code>seal</code>, <code>unseal_to_core_only</code>, <code>use_provider_key</code> (mit Zweck, TTL, Session). Explizit verboten: Rohkey-Export an Renderer oder Sidekick. Upstream-Credentials injiziert der Core einmalig oder über kurzlebige Token — nicht als Klartext in <code>auth.json</code>-Nähe für die UI.
+  </p>
+  <p>
+    In 0.1.63 siegeln Provider-Keys bereits als LBV2 unter <code>vault/providers/</code>. Sidekick kann <code>vault_ref</code> speichern und Klartext-<code>.env</code>-Spiegelung vermeiden. Das ist Phase&nbsp;A: landbar, getestet, ehrlich dokumentiert — nicht „TPM-complete“ und nicht „Sidekick sieht nie mehr Keys im Prozess“.
+  </p>
+
+  <h2>6. Optional: YubiKey Modus B (Schlüsselanteil)</h2>
+  <p>
+    Reine FIDO-„Türklingel“ (Modus&nbsp;A) ist <strong>kein</strong> Vault-Faktor. Modus&nbsp;B mischt einen 32-Byte-Anteil (bevorzugt FIDO2 hmac-secret, alternativ PIV) in den Wrap-IKM. Ist <code>require_yubikey_b</code> gesetzt, ist Unlock ohne Share unmöglich — inkl. Recovery-Pflicht bei Registrierung. Phase&nbsp;A plant den IKM-Slot und <code>kind=6</code> Unlock-Policy; CTAP2/PIV-UX folgt in Phase&nbsp;D.
+  </p>
+
+  <h2>7. Daybreak: vom Critical zum fail-closed</h2>
+  <p>
+    Parallel zum Vault haben wir den Codex Daybreak Defense Factory-Scan von <code>Loggableim/lastbrowser</code> abgearbeitet. Kurz der Bogen:
+  </p>
+
+  <h3>Critical — Loopback Sidekick / DNS-Rebinding</h3>
+  <p>
+    Claim: Besuch einer bösartigen Seite → Host-Validierung schwach → Token aus SPA → Workspace-Commands. Gegenmaßnahmen: Host-Allowlist fail-closed (auch ohne Bind-Metadaten), Bind-Host vor Uvicorn setzen, CSRF Origin / <code>Sec-Fetch-Site</code> gegen Cross-Site-Mutationen, Token nicht an Cross-Site-Kontexte ausliefern. Re-Scan: Critical&nbsp;0 für diesen Pfad.
+  </p>
+
+  <h3>Agenten-Highs — Approval, Workspace, Sandbox</h3>
+  <ul>
+    <li>Gefährliche Terminal-Befehle: fail-closed ohne interaktive Freigabe.</li>
+    <li>Datei-Tools: Safe-Root setzen; fehlt der Kontext, lesen/schreiben fail-closed (nicht „offen“).</li>
+    <li><code>execute_code</code>: Sandbox-Runner ohne volle Agenten-<code>PYTHONPATH</code>, Blockliste für <code>subprocess</code>/<code>os.system</code>/<code>ctypes</code>.</li>
+    <li>Delegation: kein Terminal-Toolset standardmäßig für untrusted Projekte.</li>
+  </ul>
+
+  <h3>Supply Chain &amp; Packaging</h3>
+  <ul>
+    <li>Legacy <code>irm | iex</code>-Installer: deaktiviert; Windows-Vertrieb Store/MSIX-first.</li>
+    <li>Online-Python-Packaging: <code>--require-hashes</code> + binary-only; Offline-Wheelhouse bleibt der Pfad.</li>
+    <li>GitHub Actions auf Commit-SHAs gepinnt.</li>
+    <li>OpenCode-/Signing-Pfade: nur gehashte, verifizierte Artefakte; kein Live-PSGallery mit Signing-Secrets.</li>
+  </ul>
+
+  <h3>Browser-/WebUI-Highs</h3>
+  <ul>
+    <li>SPA-Bootstrap-Token allein reicht nicht mehr für native APIs, wenn WebUI-Passwort aktiv ist.</li>
+    <li>Webview-Partitions: Main-owned Allowlist; Cross-Space-Attach abgelehnt.</li>
+    <li>CWS-Extensions: CRX3-Signatur/Pubkey↔ID; unsigned/stripped Refuse.</li>
+    <li>Mermaid lokal + <code>securityLevel: 'strict'</code>; Favicons nicht mehr über fremde Shell-Sessions/Google-S2.</li>
+    <li>HTTP/file-Plugin-Install: reject; Secrets-Reveal ohne Passwort-Session: blockiert.</li>
+  </ul>
+
+  <h2>8. Was 0.1.63 bewusst noch nicht behauptet</h2>
+  <ul>
+    <li>DeviceRoot ist in Phase&nbsp;A OS-<code>safeStorage</code>, nicht TPM-complete.</li>
+    <li>Passwort-Vault und Space-Envelope-Migration auf LBV2 sind Phase&nbsp;B.</li>
+    <li>Vollständiger Capability-only-Pfad ohne Prozess-Injection in Sidekick ist Phase&nbsp;C.</li>
+    <li>YubiKey Modus&nbsp;B Hardware-UX ist Phase&nbsp;D.</li>
+    <li>TLS bleibt Chromium — wir ersetzen keinen Cookie-Store und bauen keinen Sync-Cloud-Vault.</li>
+  </ul>
+  <p>
+    Ehrlichkeit gehört zur Security-Story. „PQ-ready Vault für Provider-Keys“ ist ein anderer Claim als „alles auf dem Gerät ist post-quantum und TPM-gesiegelt“.
+  </p>
+
+  <h2>9. Microsoft Store Candidate</h2>
+  <p>
+    0.1.63 ist die Store-Linie auf <code>release/0.1.63</code> (PR&nbsp;#388). Preflight <code>npm run verify:store</code> ist grün (36 Pass / 0 Fail). Für das MSIX-Paket fehlen noch gestagte Local-AI-Engines und der Partner-Center-Upload — das ist Packaging, nicht Crypto. Windows-Vertrieb läuft über Store/MSIX; der alte Fern-Bootstrap-Installer ist bewusst tot.
+  </p>
+
+  <h2>10. Für Entwickler: wo im Repo nachlesen</h2>
+  <ul>
+    <li><code>docs/pq-vault-zielbild.md</code> — verbindliche Spec</li>
+    <li><code>docs/pq-vault-phase-a.md</code> — Phase-A-Lieferung vs. Deferred</li>
+    <li><code>apps/desktop/src/main/crypto-core/</code> — Implementierung</li>
+    <li><code>services/sidekick/tests/test_daybreak_loopback_hardening.py</code> — Regressionen</li>
+    <li><a href="/security/">Security Whitepaper</a> · <a href="/privacy/">Datenschutz</a> · <a href="/changelog/">Changelog</a></li>
+  </ul>
+
+  <div class="vs-verdict" style="margin-top: 48px;">
+    <h3>Fazit</h3>
+    <p>
+      Post-Quantum bei Lastbrowser heißt: lokale Secrets so wrappen, dass ein gestohlenes Profilverzeichnis in zehn Jahren nicht zur Klartext-Fundgrube wird — hybrid, dual-AEAD, ohne Rohkeys in der UI. Die Daybreak-Patches schließen die Wege, über die ein Tab oder ein Prompt den Host hätte erreichen können. 0.1.63 ist der erste Store-Kandidat, der beides zusammenzieht.
+    </p>
+    <div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:18px;">
+      <a href="/download/" class="btn btn-primary btn-sm">Download</a>
+      <a href="/security/" class="btn btn-cyan btn-sm">Security Whitepaper</a>
+      <a href="/blog/" class="btn btn-sm">Zurück zum Magazin</a>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="container footer-grid">
+    <div class="footer-brand">
+      <div class="logo">
+        <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="36" height="36">
+        <div><strong>Lastbrowser</strong><span>AI-Native Browser</span></div>
+      </div>
+      <p>Der moderne Chromium-Browser für Windows 10 &amp; 11 mit nativer KI, 48 Workflows und ConPTY-Terminal. 100% Local-First.</p>
+    </div>
+    <div class="footer-col">
+      <h4>Ressourcen</h4>
+      <ul>
+        <li><a href="/blog/">Tech-Magazin</a></li>
+        <li><a href="/security/">Security Whitepaper</a></li>
+        <li><a href="/privacy/">Datenschutzerklärung</a></li>
+        <li><a href="/changelog/">Changelog</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h4>Kontakt</h4>
+      <ul>
+        <li><a href="mailto:support@lastbrowser.com">support@lastbrowser.com</a></li>
+        <li><a href="mailto:rainer@dominik.in">rainer@dominik.in</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="container footer-bottom">
+    <div>&copy; 2026 Lastbrowser Project. Zero Involuntary Telemetry.</div>
+  </div>
+</footer>
+
+<script src="/assets/js/app.js?v=linux56-20261014"></script>
+</body>
+</html>

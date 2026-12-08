@@ -1,37 +1,45 @@
 /**
- * Copy the official OpenCode client into the Sidekick tree before packaging.
- * The binary is not committed. Without a client, users need to choose a provider.
+ * Copy a pinned, hash-verified OpenCode client into the Sidekick tree before packaging.
+ * The binary is not committed. Mutable installer paths (~/.opencode, /tmp) are refused
+ * unless the bytes match a pinned digest. Unhashed sources are never staged or signed.
  */
 import { chmodSync, copyFileSync, existsSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verifyOpenCodeBinary } from './opencode-windows-integrity.mjs';
+import { resolveOpenCodeExpectedDigest, verifyOpenCodeBinary } from './opencode-windows-integrity.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fileName = process.platform === 'win32' ? 'opencode.exe' : 'opencode';
 const destDir = path.resolve(here, '../../../services/sidekick/vendor/opencode');
 const dest = path.join(destDir, fileName);
-const candidates = [
-  process.env.LASTBROWSER_OPENCODE_BIN,
-  path.join(homedir(), '.opencode', 'bin', fileName),
-  '/tmp/opencode-cli/opencode'
-].filter((candidate) => typeof candidate === 'string' && candidate.length > 0);
 
-if (process.platform === 'win32' && process.env.LASTBROWSER_OPENCODE_BIN && !existsSync(process.env.LASTBROWSER_OPENCODE_BIN)) {
-  throw new Error('The explicitly specified OpenCode client was not found.');
-}
-const source = candidates.find((candidate) => existsSync(candidate));
-if (!source) {
+const explicit = process.env.LASTBROWSER_OPENCODE_BIN;
+const expectedDigest = resolveOpenCodeExpectedDigest(process.platform, process.env);
+
+if (!explicit) {
   if (process.platform === 'win32' && existsSync(dest)) {
-    throw new Error('A stale staged OpenCode client exists; explicitly provide a verified client before packaging.');
+    throw new Error(
+      'A stale staged OpenCode client exists; set LASTBROWSER_OPENCODE_BIN to a verified client before packaging.'
+    );
   }
-  console.log('[opencode] Official client not found. Free chat needs a configured provider.');
+  console.log('[opencode] No LASTBROWSER_OPENCODE_BIN set. Free chat needs a configured provider.');
   process.exit(0);
 }
-if (process.platform === 'win32') await verifyOpenCodeBinary(source);
+
+if (!existsSync(explicit)) {
+  throw new Error('The explicitly specified OpenCode client was not found.');
+}
+
+if (!expectedDigest) {
+  throw new Error(
+    'Refusing to stage an unhashed OpenCode binary. Set LASTBROWSER_OPENCODE_SHA256 to the verified digest, '
+    + 'or add a pinned platform digest before packaging/signing.'
+  );
+}
+
+await verifyOpenCodeBinary(explicit, expectedDigest);
 mkdirSync(destDir, { recursive: true });
-copyFileSync(source, dest);
-if (process.platform === 'win32') await verifyOpenCodeBinary(dest);
+copyFileSync(explicit, dest);
+await verifyOpenCodeBinary(dest, expectedDigest);
 chmodSync(dest, 0o755);
-console.log('[opencode] Staged the official client for the package.');
+console.log('[opencode] Staged the hash-verified official client for the package.');

@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { hardenWebViewAttachment } from '../src/main/webview-security.js';
+import {
+  hardenWebViewAttachment,
+  isAllowedShellWebViewPartition,
+  setMainOwnedShellPartitions
+} from '../src/main/webview-security.js';
+import { computeAgentExecutionPartition } from '../src/main/agent-execution-partition.js';
 
 describe('WebView attachment security', () => {
   it('overrides renderer-supplied dangerous preferences and strips guest preload values', () => {
+    setMainOwnedShellPartitions(['persist:space_home_default']);
     const webPreferences: Record<string, unknown> = {
       nodeIntegration: true,
       nodeIntegrationInSubFrames: true,
@@ -12,17 +18,18 @@ describe('WebView attachment security', () => {
       allowRunningInsecureContent: true,
       webviewTag: true,
       preload: 'https://attacker.example/preload.js',
-      additionalArguments: ['--enable-exploit']
+      additionalArguments: ['--enable-exploit'],
+      partition: 'persist:space_home_default'
     };
     const params: Record<string, unknown> = {
       src: 'https://example.com/',
-      partition: 'persist:lastbrowser-profile',
+      partition: 'persist:space_home_default',
       plugins: 'true',
       preload: 'https://attacker.example/other-preload.js',
       preloadURL: 'file:///attacker.js'
     };
 
-    hardenWebViewAttachment(webPreferences, params);
+    expect(hardenWebViewAttachment(webPreferences, params)).toBe(true);
 
     expect(webPreferences).toMatchObject({
       nodeIntegration: false,
@@ -31,7 +38,8 @@ describe('WebView attachment security', () => {
       sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false,
-      webviewTag: false
+      webviewTag: false,
+      partition: 'persist:space_home_default'
     });
     expect(webPreferences).not.toHaveProperty('preload');
     expect(webPreferences).not.toHaveProperty('additionalArguments');
@@ -39,21 +47,37 @@ describe('WebView attachment security', () => {
     expect(params).not.toHaveProperty('preloadURL');
     expect(params).toMatchObject({
       src: 'https://example.com/',
-      partition: 'persist:lastbrowser-profile',
+      partition: 'persist:space_home_default',
       plugins: 'true'
     });
   });
 
-  it('preserves a controlled detached-transfer src override and existing guest settings', () => {
-    const webPreferences: Record<string, unknown> = { plugins: true };
+  it('preserves a controlled detached-transfer src override for Main-owned partitions', () => {
+    setMainOwnedShellPartitions(['persist:space_audit_default']);
+    const webPreferences: Record<string, unknown> = { plugins: true, partition: 'persist:space_audit_default' };
     const params: Record<string, unknown> = {
       src: 'about:blank',
-      partition: 'persist:space-profile'
+      partition: 'persist:space_audit_default'
     };
 
-    hardenWebViewAttachment(webPreferences, params);
-
-    expect(params).toEqual({ src: 'about:blank', partition: 'persist:space-profile' });
+    expect(hardenWebViewAttachment(webPreferences, params)).toBe(true);
+    expect(params).toEqual({ src: 'about:blank', partition: 'persist:space_audit_default' });
     expect(webPreferences).toMatchObject({ plugins: true, sandbox: true, webSecurity: true });
+  });
+
+  it('rejects cross-Space and reserved agent partitions even when format-valid', () => {
+    setMainOwnedShellPartitions(['persist:space_home_default', 'persist:space_audit_default']);
+    expect(isAllowedShellWebViewPartition('persist:space_home_default')).toBe(true);
+    expect(isAllowedShellWebViewPartition('persist:space_other_default')).toBe(false);
+    expect(isAllowedShellWebViewPartition('persist:foreign')).toBe(false);
+    expect(isAllowedShellWebViewPartition(computeAgentExecutionPartition({
+      spaceId: 'space-a', backendProfileId: 'backend-a', browserProfileId: 'default'
+    }))).toBe(false);
+
+    const webPreferences: Record<string, unknown> = { partition: 'persist:space_other_default' };
+    const params: Record<string, unknown> = { partition: 'persist:space_other_default', src: 'https://example.com' };
+    expect(hardenWebViewAttachment(webPreferences, params)).toBe(false);
+    expect(webPreferences).not.toHaveProperty('partition');
+    expect(params).not.toHaveProperty('partition');
   });
 });

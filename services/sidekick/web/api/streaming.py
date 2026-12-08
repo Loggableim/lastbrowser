@@ -676,6 +676,7 @@ def _build_agent_thread_env(profile_runtime_env: dict | None, workspace: str, se
     except Exception:
         _browser_permission_mode = "none"
         _browser_permission_token = ""
+    workspace_root = str(Path(workspace).expanduser().resolve())
     env.update({
         'TERMINAL_CWD': str(workspace),
         'SIDEKICK_PLATFORM': 'webui',
@@ -683,6 +684,10 @@ def _build_agent_thread_env(profile_runtime_env: dict | None, workspace: str, se
         'SIDEKICK_SESSION_PLATFORM': 'webui',
         'SIDEKICK_SESSION_KEY': session_id,
         'SIDEKICK_HOME': profile_home,
+        # Confine file tools to the selected workspace for this agent turn
+        # (Daybreak High: prompt-injected reads/writes outside workspace).
+        'SIDEKICK_WRITE_SAFE_ROOT': workspace_root,
+        'SIDEKICK_FILE_SAFE_ROOT': workspace_root,
         'SIDEKICK_WEBUI_BROWSER_SESSION_ID': session_id,
         'SIDEKICK_WEBUI_BROWSER_BASE_URL': _browser_base_url,
         'SIDEKICK_WEBUI_BROWSER_AGENT_CONTEXT_URL': f"{_browser_base_url}/api/browser/agent-context?session_id={session_id}",
@@ -3218,6 +3223,8 @@ def _run_agent_streaming(
             old_exec_ask = os.environ.get('SIDEKICK_EXEC_ASK')
             old_session_key = os.environ.get('SIDEKICK_SESSION_KEY')
             old_sidekick_home = os.environ.get('SIDEKICK_HOME')
+            old_write_safe_root = os.environ.get('SIDEKICK_WRITE_SAFE_ROOT')
+            old_file_safe_root = os.environ.get('SIDEKICK_FILE_SAFE_ROOT')
             old_browser_session_id = os.environ.get('SIDEKICK_WEBUI_BROWSER_SESSION_ID')
             old_browser_base_url = os.environ.get('SIDEKICK_WEBUI_BROWSER_BASE_URL')
             old_browser_permission_mode = os.environ.get('SIDEKICK_WEBUI_BROWSER_PERMISSION_MODE')
@@ -3226,6 +3233,9 @@ def _run_agent_streaming(
             os.environ['TERMINAL_CWD'] = str(s.workspace)
             os.environ['SIDEKICK_EXEC_ASK'] = '1'
             os.environ['SIDEKICK_SESSION_KEY'] = session_id
+            _workspace_root = str(Path(s.workspace).expanduser().resolve())
+            os.environ['SIDEKICK_WRITE_SAFE_ROOT'] = _workspace_root
+            os.environ['SIDEKICK_FILE_SAFE_ROOT'] = _workspace_root
             os.environ['SIDEKICK_WEBUI_BROWSER_SESSION_ID'] = _thread_env.get('SIDEKICK_WEBUI_BROWSER_SESSION_ID', session_id)
             os.environ['SIDEKICK_WEBUI_BROWSER_BASE_URL'] = _thread_env.get('SIDEKICK_WEBUI_BROWSER_BASE_URL', 'http://127.0.0.1:8787')
             os.environ['SIDEKICK_WEBUI_BROWSER_PERMISSION_MODE'] = _thread_env.get('SIDEKICK_WEBUI_BROWSER_PERMISSION_MODE', 'none')
@@ -5139,6 +5149,10 @@ def _run_agent_streaming(
                     else: os.environ[_key] = _old_value
                 if old_cwd is None: os.environ.pop('TERMINAL_CWD', None)
                 else: os.environ['TERMINAL_CWD'] = old_cwd
+                if old_write_safe_root is None: os.environ.pop('SIDEKICK_WRITE_SAFE_ROOT', None)
+                else: os.environ['SIDEKICK_WRITE_SAFE_ROOT'] = old_write_safe_root
+                if old_file_safe_root is None: os.environ.pop('SIDEKICK_FILE_SAFE_ROOT', None)
+                else: os.environ['SIDEKICK_FILE_SAFE_ROOT'] = old_file_safe_root
             if old_exec_ask is None:
                 os.environ.pop('SIDEKICK_EXEC_ASK', None)
             else:

@@ -1046,8 +1046,9 @@ def check_dangerous_command(command: str, env_type: str,
 
     is_cli = os.getenv("SIDEKICK_INTERACTIVE")
     is_gateway = _is_gateway_approval_context()
+    is_ask = os.getenv("SIDEKICK_EXEC_ASK")
 
-    if not is_cli and not is_gateway:
+    if not is_cli and not is_gateway and not is_ask:
         # Cron sessions: respect cron_mode config
         if os.getenv("SIDEKICK_CRON_SESSION"):
             if _get_cron_approval_mode() == "deny":
@@ -1061,7 +1062,19 @@ def check_dangerous_command(command: str, env_type: str,
                         "approvals.cron_mode: approve in config.yaml."
                     ),
                 }
-        return {"approved": True, "message": None}
+            if _get_cron_approval_mode() == "approve":
+                return {"approved": True, "message": None}
+        # Fail closed: prompt-injected / headless contexts must not auto-run
+        # dangerous commands without an interactive approval surface.
+        return {
+            "approved": False,
+            "message": (
+                f"BLOCKED: Command flagged as dangerous ({description}) but no "
+                "interactive approval context is available. Do NOT retry."
+            ),
+            "pattern_key": pattern_key,
+            "description": description,
+        }
 
     if is_gateway or os.getenv("SIDEKICK_EXEC_ASK"):
         submit_pending(session_key, {
@@ -1177,8 +1190,8 @@ def check_all_command_guards(command: str, env_type: str,
     is_gateway = _is_gateway_approval_context()
     is_ask = os.getenv("SIDEKICK_EXEC_ASK")
 
-    # Preserve the existing non-interactive behavior: outside CLI/gateway/ask
-    # flows, we do not block on approvals and we skip external guard work.
+    # Outside CLI/gateway/ask flows there is no user approval surface.
+    # Fail closed for dangerous/destructive commands (prompt-injection defense).
     if not is_cli and not is_gateway and not is_ask:
         if mandatory_approval:
             return {"approved": False, "message": "BLOCKED: This destructive command requires explicit user approval."}
@@ -1198,6 +1211,19 @@ def check_all_command_guards(command: str, env_type: str,
                             "approvals.cron_mode: approve in config.yaml."
                         ),
                     }
+            if _get_cron_approval_mode() == "approve":
+                return {"approved": True, "message": None}
+        is_dangerous, pattern_key, description = detect_dangerous_command(command)
+        if is_dangerous:
+            return {
+                "approved": False,
+                "message": (
+                    f"BLOCKED: Command flagged as dangerous ({description}) but no "
+                    "interactive approval context is available. Do NOT retry."
+                ),
+                "pattern_key": pattern_key,
+                "description": description,
+            }
         return {"approved": True, "message": None}
 
     # --- Phase 1: Gather findings from both checks ---

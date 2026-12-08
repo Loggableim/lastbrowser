@@ -658,6 +658,14 @@ declare global {
           error?: string;
         }>;
       };
+      vault: {
+        status: () => Promise<{ ok: boolean; suite: string; phase: string; vaultRoot: string; deviceRoot: { backend: string; tpm: string; note: string } }>;
+        seal: (request: unknown) => Promise<{ ok: boolean; keyIdHex: string; mode: string; ciphertextBase64: string }>;
+        unsealToCoreOnly: (request: unknown) => Promise<{ ok: boolean; kind: number; keyIdHex: string; byteLength: number }>;
+        useProviderKey: (request: unknown) => Promise<{ ok: boolean; cap_id: string; expires_at: number }>;
+        sealProviderKey: (request: unknown) => Promise<{ ok: boolean; providerId: string; keyIdHex: string; vaultRef: string }>;
+        migrationStatus: () => Promise<{ ok: boolean; phase: string; deviceRoot: unknown; plans: unknown[] }>;
+      };
       passwords: {
         open: (request: { profileId: string }) => Promise<boolean>;
         list: (request: { profileId: string }) => Promise<{ available: boolean; authorizationRequired?: boolean; entries: Array<{ id: string; origin: string; username: string; createdAt: number }> }>;

@@ -126,7 +126,7 @@ export function PinnedAppModal({
         color: selectedColor.color,
         bg: selectedColor.bg,
         domain: extractAppDomain(url),
-        faviconUrl: url ? getFaviconUrl(url) : undefined
+        faviconUrl: getFaviconUrl(url, activeTab?.favicon) || undefined
       });
     } else {
       addApp({
@@ -135,7 +135,7 @@ export function PinnedAppModal({
         color: selectedColor.color,
         bg: selectedColor.bg,
         domain: extractAppDomain(url),
-        faviconUrl: url ? getFaviconUrl(url) : undefined,
+        faviconUrl: getFaviconUrl(url, activeTab?.favicon) || undefined,
         spacePath: defaultSpacePath || undefined
       });
     }
@@ -158,7 +158,7 @@ export function PinnedAppModal({
         letter: preset.letter,
         iconName: preset.iconName,
         domain: preset.domain,
-        faviconUrl: preset.faviconUrl || (preset.url ? getFaviconUrl(preset.url) : undefined),
+        faviconUrl: preset.faviconUrl || undefined,
         spacePath: defaultSpacePath || undefined
       });
     }

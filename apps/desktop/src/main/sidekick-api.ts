@@ -103,6 +103,11 @@ export type CloudSetupRequest = {
   apiKey?: string;
   baseUrl?: string;
   /**
+   * Opaque LastBrowser PQ Vault reference (`lbv2:provider:…`). When set, Sidekick
+   * stores the ref instead of persisting the raw API key to `.env`.
+   */
+  vaultRef?: string;
+  /**
    * Acknowledge overwriting an existing config.yaml. The setup endpoint
    * refuses with "config_exists" otherwise, which silently prevents switching
    * providers on an already-configured install.
@@ -1029,6 +1034,7 @@ export function applyCloudSetup(webuiUrl: string, request: CloudSetupRequest, fe
     model: request.model
   };
   if (request.apiKey?.trim()) body.api_key = request.apiKey.trim();
+  if (request.vaultRef?.trim()) body.vault_ref = request.vaultRef.trim();
   if (request.baseUrl?.trim()) body.base_url = request.baseUrl.trim();
   if (request.confirmOverwrite) body.confirm_overwrite = true;
   return jsonRequest(webuiUrl, '/api/onboarding/setup', {

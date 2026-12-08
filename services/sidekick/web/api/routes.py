@@ -13966,6 +13966,11 @@ def _handle_chat_sync_admitted(handler, body, s, msg, workspace, captured_space_
         old_sidekick_exec_ask = os.environ.get("SIDEKICK_EXEC_ASK")
         old_sidekick_session_key = os.environ.get("SIDEKICK_SESSION_KEY")
         old_session_key = os.environ.get("SIDEKICK_SESSION_KEY")
+        old_write_safe_root = os.environ.get("SIDEKICK_WRITE_SAFE_ROOT")
+        old_file_safe_root = os.environ.get("SIDEKICK_FILE_SAFE_ROOT")
+        _workspace_root = str(Path(workspace).expanduser().resolve())
+        os.environ["SIDEKICK_WRITE_SAFE_ROOT"] = _workspace_root
+        os.environ["SIDEKICK_FILE_SAFE_ROOT"] = _workspace_root
         os.environ["SIDEKICK_PLATFORM"] = "webui"
         os.environ["SIDEKICK_SESSION_PLATFORM"] = "webui"
         os.environ["SIDEKICK_SESSION_PLATFORM"] = "webui"
@@ -14121,6 +14126,14 @@ def _handle_chat_sync_admitted(handler, body, s, msg, workspace, captured_space_
                 os.environ.pop("SIDEKICK_SESSION_KEY", None)
             else:
                 os.environ["SIDEKICK_SESSION_KEY"] = old_session_key
+            if old_write_safe_root is None:
+                os.environ.pop("SIDEKICK_WRITE_SAFE_ROOT", None)
+            else:
+                os.environ["SIDEKICK_WRITE_SAFE_ROOT"] = old_write_safe_root
+            if old_file_safe_root is None:
+                os.environ.pop("SIDEKICK_FILE_SAFE_ROOT", None)
+            else:
+                os.environ["SIDEKICK_FILE_SAFE_ROOT"] = old_file_safe_root
     with _get_session_agent_lock(s.session_id):
         _result_messages = result.get("messages") or _previous_context_messages
         _next_context_messages = _restore_reasoning_metadata(

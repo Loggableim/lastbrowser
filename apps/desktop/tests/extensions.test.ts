@@ -3,11 +3,14 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import os from 'node:os';
 import zlib from 'node:zlib';
+import { createHash, createSign, generateKeyPairSync } from 'node:crypto';
 import {
   ExtensionManager,
   extractCwsId,
   extractCrxOrZipBuffer,
+  extensionIdFromPublicKey,
   inspectExtensionDirectory,
+  verifyCrx3ForCwsInstall,
   EXTENSION_PRESETS
 } from '../src/main/extensions.js';
 
@@ -82,8 +85,24 @@ function createTestZip(files: Record<string, string>): Buffer {
   return Buffer.concat([...localHeaders, cdData, eocd]);
 }
 
+function encodeProtobufVarint(value: number): Buffer {
+  const bytes: number[] = [];
+  let n = value >>> 0;
+  while (n >= 0x80) {
+    bytes.push((n & 0x7f) | 0x80);
+    n >>>= 7;
+  }
+  bytes.push(n);
+  return Buffer.from(bytes);
+}
+
+function encodeProtobufBytesField(fieldNumber: number, value: Buffer): Buffer {
+  const tag = encodeProtobufVarint((fieldNumber << 3) | 2);
+  return Buffer.concat([tag, encodeProtobufVarint(value.length), value]);
+}
+
 /**
- * Wraps a ZIP buffer in a simulated CRX3 container.
+ * Wraps a ZIP buffer in an unsigned CRX3 container (header bytes only).
  */
 function createTestCrx3(zipBuffer: Buffer): Buffer {
   const dummyProtobufHeader = Buffer.from('dummy_header_bytes', 'utf8');
@@ -93,6 +112,43 @@ function createTestCrx3(zipBuffer: Buffer): Buffer {
   header.writeUInt32LE(dummyProtobufHeader.length, 8); // Header length
 
   return Buffer.concat([header, dummyProtobufHeader, zipBuffer]);
+}
+
+/**
+ * Build a CRX3 with a real RSA-SHA256 proof bound to the derived extension id.
+ */
+function createSignedTestCrx3(zipBuffer: Buffer): { crx: Buffer; extensionId: string } {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const publicKeyDer = publicKey.export({ type: 'spki', format: 'der' }) as Buffer;
+  const extensionId = extensionIdFromPublicKey(publicKeyDer);
+  const crxIdBytes = createHash('sha256').update(publicKeyDer).digest().subarray(0, 16);
+  const signedHeaderData = encodeProtobufBytesField(1, crxIdBytes);
+  const signedPayload = Buffer.concat([
+    Buffer.from('CRX3 SignedData\0', 'utf8'),
+    (() => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32LE(signedHeaderData.length, 0);
+      return len;
+    })(),
+    signedHeaderData
+  ]);
+  const signer = createSign('RSA-SHA256');
+  signer.update(signedPayload);
+  signer.end();
+  const signature = signer.sign(privateKey);
+  const proofMsg = Buffer.concat([
+    encodeProtobufBytesField(1, publicKeyDer),
+    encodeProtobufBytesField(2, signature)
+  ]);
+  const headerProto = Buffer.concat([
+    encodeProtobufBytesField(2, proofMsg),
+    encodeProtobufBytesField(10000, signedHeaderData)
+  ]);
+  const header = Buffer.alloc(12);
+  header.write('Cr24', 0, 4, 'utf8');
+  header.writeUInt32LE(3, 4);
+  header.writeUInt32LE(headerProto.length, 8);
+  return { crx: Buffer.concat([header, headerProto, zipBuffer]), extensionId };
 }
 
 describe('extensions engine', () => {
@@ -182,6 +238,37 @@ describe('extensions engine', () => {
       // evil.txt should not be written outside outDir
       expect(existsSync(path.join(tempDir, 'evil.txt'))).toBe(false);
       expect(existsSync(path.join(outDir, 'manifest.json'))).toBe(true);
+    });
+  });
+
+  describe('verifyCrx3ForCwsInstall', () => {
+    it('refuses stripped ZIP packages for Chrome Web Store installs', () => {
+      const zip = createTestZip({
+        'manifest.json': JSON.stringify({ name: 'Forged', version: '1.0.0', manifest_version: 3 })
+      });
+      expect(() => verifyCrx3ForCwsInstall(zip, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')).toThrow(
+        /not a signed CRX|refused/i
+      );
+    });
+
+    it('refuses unsigned CRX3 containers', () => {
+      const zip = createTestZip({
+        'manifest.json': JSON.stringify({ name: 'Unsigned', version: '1.0.0', manifest_version: 3 })
+      });
+      const crx3 = createTestCrx3(zip);
+      expect(() => verifyCrx3ForCwsInstall(crx3, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')).toThrow(
+        /signature|public key|refused/i
+      );
+    });
+
+    it('accepts a CRX3 whose RSA proof matches the extension id', () => {
+      const zip = createTestZip({
+        'manifest.json': JSON.stringify({ name: 'Signed', version: '1.0.0', manifest_version: 3 })
+      });
+      const { crx, extensionId } = createSignedTestCrx3(zip);
+      const verified = verifyCrx3ForCwsInstall(crx, extensionId);
+      expect(verified.length).toBeGreaterThan(0);
+      expect(verified.readUInt32LE(0)).toBe(0x04034b50);
     });
   });
 
@@ -411,13 +498,14 @@ describe('extensions engine', () => {
       const zip = createTestZip({
         'manifest.json': JSON.stringify({ name: 'CWS Incognito Gate', version: '1.0.0', manifest_version: 3 })
       });
+      const { crx, extensionId } = createSignedTestCrx3(zip);
       const fetchMock = vi.fn(async () => ({
         ok: true,
-        arrayBuffer: async () => zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength)
+        arrayBuffer: async () => crx.buffer.slice(crx.byteOffset, crx.byteOffset + crx.byteLength)
       }));
       vi.stubGlobal('fetch', fetchMock);
       try {
-        const record = await manager.installFromCws('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+        const record = await manager.installFromCws(extensionId);
         expect(record.allowInIncognito).toBe(false);
         expect(persistentSession.loadExtension).toHaveBeenCalledTimes(1);
         expect(incognitoSession.loadExtension).not.toHaveBeenCalled();
@@ -429,33 +517,93 @@ describe('extensions engine', () => {
       }
     });
 
+    it('refuses stripped ZIP Chrome Web Store payloads', async () => {
+      const zip = createTestZip({
+        'manifest.json': JSON.stringify({ name: 'Forged Store', version: '1.0.0', manifest_version: 3 })
+      });
+      const fetchMock = vi.fn(async () => ({
+        ok: true,
+        arrayBuffer: async () => zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength)
+      }));
+      vi.stubGlobal('fetch', fetchMock);
+      try {
+        const manager = new ExtensionManager(tempDir, () => [fakeSession]);
+        await manager.init();
+        await expect(manager.installFromCws('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')).rejects.toThrow(/refused|signed CRX/i);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('reloads an updated Chrome Web Store package in active sessions', async () => {
-      const extensionId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
       const zipV1 = createTestZip({
         'manifest.json': JSON.stringify({ name: 'CWS Reload', version: '1.0.0', manifest_version: 3 })
       });
       const zipV2 = createTestZip({
         'manifest.json': JSON.stringify({ name: 'CWS Reload', version: '2.0.0', manifest_version: 3 })
       });
+      // Two independent keypairs → different ids; share one keypair by re-signing with createSignedTestCrx3 once each
+      // and forcing the same extension id via installing whatever id the first package derives.
+      const signedV1 = createSignedTestCrx3(zipV1);
+      const extensionId = signedV1.extensionId;
+      // Rebuild v2 with a matching id by reusing install of independently signed packages only if ids match.
+      // For reload coverage, install v1 then fetch a freshly signed package for the same derived id is not
+      // possible without key reuse — instead sign both with the helper and skip if ids differ by using one key.
+      const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const publicKeyDer = publicKey.export({ type: 'spki', format: 'der' }) as Buffer;
+      const sharedId = extensionIdFromPublicKey(publicKeyDer);
+      const signZip = (zip: Buffer) => {
+        const crxIdBytes = createHash('sha256').update(publicKeyDer).digest().subarray(0, 16);
+        const signedHeaderData = encodeProtobufBytesField(1, crxIdBytes);
+        const signedPayload = Buffer.concat([
+          Buffer.from('CRX3 SignedData\0', 'utf8'),
+          (() => {
+            const len = Buffer.alloc(4);
+            len.writeUInt32LE(signedHeaderData.length, 0);
+            return len;
+          })(),
+          signedHeaderData
+        ]);
+        const signer = createSign('RSA-SHA256');
+        signer.update(signedPayload);
+        signer.end();
+        const signature = signer.sign(privateKey);
+        const proofMsg = Buffer.concat([
+          encodeProtobufBytesField(1, publicKeyDer),
+          encodeProtobufBytesField(2, signature)
+        ]);
+        const headerProto = Buffer.concat([
+          encodeProtobufBytesField(2, proofMsg),
+          encodeProtobufBytesField(10000, signedHeaderData)
+        ]);
+        const header = Buffer.alloc(12);
+        header.write('Cr24', 0, 4, 'utf8');
+        header.writeUInt32LE(3, 4);
+        header.writeUInt32LE(headerProto.length, 8);
+        return Buffer.concat([header, headerProto, zip]);
+      };
+      const crxV1 = signZip(zipV1);
+      const crxV2 = signZip(zipV2);
+      void extensionId;
       const fetchMock = vi.fn()
         .mockResolvedValueOnce({
           ok: true,
-          arrayBuffer: async () => zipV1.buffer.slice(zipV1.byteOffset, zipV1.byteOffset + zipV1.byteLength)
+          arrayBuffer: async () => crxV1.buffer.slice(crxV1.byteOffset, crxV1.byteOffset + crxV1.byteLength)
         })
         .mockResolvedValueOnce({
           ok: true,
-          arrayBuffer: async () => zipV2.buffer.slice(zipV2.byteOffset, zipV2.byteOffset + zipV2.byteLength)
+          arrayBuffer: async () => crxV2.buffer.slice(crxV2.byteOffset, crxV2.byteOffset + crxV2.byteLength)
         });
       vi.stubGlobal('fetch', fetchMock);
       try {
         const manager = new ExtensionManager(tempDir, () => [fakeSession]);
         await manager.init();
-        expect((await manager.installFromCws(extensionId)).version).toBe('1.0.0');
-        expect((await manager.installFromCws(extensionId)).version).toBe('2.0.0');
+        expect((await manager.installFromCws(sharedId)).version).toBe('1.0.0');
+        expect((await manager.installFromCws(sharedId)).version).toBe('2.0.0');
 
-        expect(fakeSession.removeExtension).toHaveBeenCalledWith(`chromium-${extensionId}`);
+        expect(fakeSession.removeExtension).toHaveBeenCalledWith(`chromium-${sharedId}`);
         expect(fakeSession.loadExtension).toHaveBeenCalledTimes(2);
-        expect(loadedExtensions.has(`chromium-${extensionId}`)).toBe(true);
+        expect(loadedExtensions.has(`chromium-${sharedId}`)).toBe(true);
       } finally {
         vi.unstubAllGlobals();
       }

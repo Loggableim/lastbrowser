@@ -11,6 +11,113 @@ const runtimeDir = resolve(desktopDir, 'runtime');
 const pythonRuntimeDir = resolve(runtimeDir, 'python');
 const markerPath = join(pythonRuntimeDir, '.lastbrowser-runtime.json');
 const requirementsPath = resolve(scriptDir, 'requirements-runtime.txt');
+const requirementsHashesPath = resolve(scriptDir, 'requirements-runtime.hashes.txt');
+
+export function resolveRuntimeRequirementsPath({ requireHashes = false } = {}) {
+  if (existsSync(requirementsHashesPath)) {
+    return requirementsHashesPath;
+  }
+  if (requireHashes) {
+    throw new Error(
+      `[prepare:python] Hash-pinned requirements are required for online release packaging.\n` +
+      `Missing: ${requirementsHashesPath}\n` +
+      `Run: npm --workspace apps/desktop run prepare:python -- --generate-hashes\n` +
+      `Offline wheelhouse remains the supported packaging path.`
+    );
+  }
+  return requirementsPath;
+}
+
+export function writeWindowsWheelhouseManifest(wheelhouseDir) {
+  const wheels = readdirSync(wheelhouseDir).filter((file) => file.endsWith('.whl')).sort();
+  if (!wheels.length) throw new Error(`[prepare:python] No Windows wheels found in ${wheelhouseDir}.`);
+  const manifest = {
+    schemaVersion: 1,
+    wheels: wheels.map((file) => ({
+      file,
+      sha256: createHash('sha256').update(readFileSync(join(wheelhouseDir, file))).digest('hex')
+    }))
+  };
+  writeFileSync(join(wheelhouseDir, 'SHA256SUMS.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  return manifest.wheels;
+}
+
+export function verifyWindowsWheelhouse(wheelhouseDir) {
+  const wheels = verifyWheelhouse(wheelhouseDir);
+  const manifestPath = join(wheelhouseDir, 'SHA256SUMS.json');
+  if (!existsSync(manifestPath)) {
+    throw new Error(
+      `[prepare:python] Windows wheelhouse checksum manifest is missing: ${manifestPath}.\n` +
+      `Run "npm run prepare:python:online" (or --download-wheels) to regenerate it.`
+    );
+  }
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const entries = Array.isArray(manifest?.wheels) ? manifest.wheels : [];
+  const wheelFiles = [...wheels].sort();
+  if (manifest?.schemaVersion !== 1 || !wheelFiles.length
+    || JSON.stringify(entries.map((entry) => entry.file).sort()) !== JSON.stringify(wheelFiles)) {
+    throw new Error(`[prepare:python] Windows wheelhouse contents do not match ${manifestPath}.`);
+  }
+  for (const entry of entries) {
+    if (!/^[a-f0-9]{64}$/.test(entry.sha256)
+      || createHash('sha256').update(readFileSync(join(wheelhouseDir, entry.file))).digest('hex') !== entry.sha256) {
+      throw new Error(`[prepare:python] Windows wheel checksum mismatch: ${entry.file}`);
+    }
+  }
+  return wheelFiles;
+}
+
+function generateRuntimeHashesFile(pythonExe, wheelhouseDir) {
+  mkdirSync(wheelhouseDir, { recursive: true });
+  console.log(`[prepare:python] Generating hash-pinned requirements via ${pythonExe}`);
+  run(pythonExe, [
+    '-m', 'pip', 'download',
+    '--only-binary=:all:',
+    '--dest', wheelhouseDir,
+    '-r', requirementsPath
+  ]);
+  writeWindowsWheelhouseManifest(wheelhouseDir);
+
+  const lines = [
+    '# Hash-pinned Windows runtime requirements for pip --require-hashes.',
+    '# Generated from binary wheels. Offline wheelhouse remains the supported packaging path.',
+    '# Regenerate: npm --workspace apps/desktop run prepare:python -- --generate-hashes',
+    ''
+  ];
+  const reqLines = readFileSync(requirementsPath, 'utf8').split(/\r?\n/);
+  const wanted = [];
+  for (const rawLine of reqLines) {
+    const raw = rawLine.trim();
+    if (!raw || raw.startsWith('#')) continue;
+    const base = raw.split(';', 1)[0].trim();
+    const match = base.match(/^([A-Za-z0-9_.-]+(?:\[[^\]]+\])?)==(.+)$/);
+    if (!match) throw new Error(`[prepare:python] Unparsed requirement while generating hashes: ${raw}`);
+    const core = match[1].replace(/\[.*?\]/g, '').toLowerCase().replace(/[-_.]+/g, '-');
+    wanted.push({ core, pkgSpec: base, raw });
+  }
+
+  const pkgHashes = new Map();
+  for (const file of readdirSync(wheelhouseDir).filter((name) => name.endsWith('.whl')).sort()) {
+    const dist = file.split('-')[0].toLowerCase().replace(/[-_.]+/g, '-');
+    const digest = createHash('sha256').update(readFileSync(join(wheelhouseDir, file))).digest('hex');
+    if (!pkgHashes.has(dist)) pkgHashes.set(dist, new Set());
+    pkgHashes.get(dist).add(digest);
+  }
+
+  for (const entry of wanted) {
+    const hashes = pkgHashes.get(entry.core);
+    if (!hashes || hashes.size === 0) {
+      throw new Error(`[prepare:python] No wheel hash available for ${entry.pkgSpec}`);
+    }
+    const marker = entry.raw.includes(';') ? ` ;${entry.raw.split(';', 1)[1]}` : '';
+    const hashParts = [...hashes].sort().map((h) => `--hash=sha256:${h}`).join(' \\\n    ');
+    lines.push(`${entry.pkgSpec} \\\n    ${hashParts}${marker}`);
+  }
+
+  writeFileSync(requirementsHashesPath, `${lines.join('\n')}\n`, 'utf8');
+  console.log(`[prepare:python] Wrote ${requirementsHashesPath}`);
+  return requirementsHashesPath;
+}
 
 export function runtimeDependencyDigest(paths = [requirementsPath, resolve(repoRoot, 'services', 'sidekick', 'pyproject.toml')]) {
   const digest = createHash('sha256');
@@ -218,7 +325,10 @@ function prepareLinuxStandalonePython() {
     if (hostPython.status !== 0 || !hostExe) {
       throw new Error('Downloading the Linux wheelhouse needs a host python3 with pip. The packaged runtime does not use it.');
     }
-    run(hostExe, ['-m', 'pip', 'download', '--only-binary=:all:', '--dest', wheelhouseDir, '-r', requirementsPath]);
+    const linuxReq = resolveRuntimeRequirementsPath({ requireHashes: false });
+    const linuxArgs = ['-m', 'pip', 'download', '--only-binary=:all:', '--dest', wheelhouseDir, '-r', linuxReq];
+    if (linuxReq === requirementsHashesPath) linuxArgs.splice(3, 0, '--require-hashes');
+    run(hostExe, linuxArgs);
     writeLinuxWheelhouseManifest(wheelhouseDir);
     if (isDownloadOnly) {
       console.log(`[prepare:python] Linux wheelhouse and standalone CPython are ready.`);
@@ -308,22 +418,33 @@ function main() {
   }
   const isOnline = process.argv.includes('--online');
   const isDownloadOnly = process.argv.includes('--download-wheels');
+  const isGenerateHashes = process.argv.includes('--generate-hashes');
   const wheelhouseDir = resolveWheelhouseDir();
 
   const sourcePythonHome = resolvePythonHome();
+  const sourcePythonExe = join(sourcePythonHome, 'python.exe');
+
+  if (isGenerateHashes) {
+    generateRuntimeHashesFile(sourcePythonExe, wheelhouseDir);
+    if (!isOnline && !isDownloadOnly) return;
+  }
 
   if (isOnline || isDownloadOnly) {
-    console.log(`[prepare:python] Populating wheelhouse online from ${requirementsPath} -> ${wheelhouseDir}`);
+    const hashedRequirements = resolveRuntimeRequirementsPath({ requireHashes: true });
+    console.log(`[prepare:python] Populating wheelhouse online from ${hashedRequirements} -> ${wheelhouseDir}`);
     mkdirSync(wheelhouseDir, { recursive: true });
-    run(join(sourcePythonHome, 'python.exe'), [
+    run(sourcePythonExe, [
       '-m',
       'pip',
       'download',
+      '--only-binary=:all:',
+      '--require-hashes',
       '--dest',
       wheelhouseDir,
       '-r',
-      requirementsPath
+      hashedRequirements
     ]);
+    writeWindowsWheelhouseManifest(wheelhouseDir);
     if (isDownloadOnly) {
       console.log(`[prepare:python] Wheelhouse downloaded successfully at ${wheelhouseDir}`);
       return;
@@ -333,7 +454,7 @@ function main() {
   const marker = readMarker();
   const desired = {
     sourcePythonHome,
-    sourceVersion: pythonVersion(join(sourcePythonHome, 'python.exe')),
+    sourceVersion: pythonVersion(sourcePythonExe),
     // Bump when the bundled runtime dependency set changes. In particular,
     // older prepared trees can otherwise pass the cache check without the
     // OpenAI-compatible client needed by Ollama providers.
@@ -348,7 +469,7 @@ function main() {
   }
 
   // Offline verification: fail immediately with a clear error if wheels are missing
-  verifyWheelhouse(wheelhouseDir);
+  verifyWindowsWheelhouse(wheelhouseDir);
 
   console.log(`[prepare:python] Preparing Python runtime from ${sourcePythonHome}`);
   // Never replace a runtime while Sidekick (or any other process) may still

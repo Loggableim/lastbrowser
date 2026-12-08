@@ -642,21 +642,63 @@ class _RouteExecution:
         return response
 
 
+async def _read_request_body_bounded(request: Request, max_bytes: int) -> bytes | JSONResponse:
+    """Read the ASGI body with Content-Length and stream caps before dispatch.
+
+    Capacity/size gates must run before buffering so a large or unbounded
+    upload cannot exhaust memory while waiting on the route pool.
+    """
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared = int(content_length)
+        except ValueError:
+            return JSONResponse({"error": "invalid content-length"}, status_code=400)
+        if declared < 0:
+            return JSONResponse({"error": "invalid content-length"}, status_code=400)
+        if declared > max_bytes:
+            return JSONResponse(
+                {"error": f"request body too large (max {max_bytes} bytes)"},
+                status_code=413,
+            )
+
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > max_bytes:
+                return JSONResponse(
+                    {"error": f"request body too large (max {max_bytes} bytes)"},
+                    status_code=413,
+                )
+            chunks.append(chunk)
+    except ClientDisconnect:
+        return JSONResponse({"error": "client disconnected"}, status_code=499)
+    return b"".join(chunks)
+
+
 async def dispatch_route(request: Request) -> Response:
     """Dispatch a non-native API request through the in-process route bridge."""
-    try:
-        body = await request.body()
-    except ClientDisconnect:
-        return Response(content=b"", status_code=499)
+    from web.api.config import MAX_UPLOAD_BYTES
+    from web.api.helpers import MAX_BODY_BYTES
 
-    # Backpressure: refuse new non-streaming work when the bounded pool queue
-    # is saturated, instead of growing the queue without bound.
+    # Backpressure before any body buffering.
     if not _route_pool_has_capacity(request.method, request.url.path):
         return JSONResponse(
             {"error": "route bridge overloaded, retry shortly"},
             status_code=503,
             headers={"Retry-After": "1"},
         )
+
+    path = request.url.path
+    max_bytes = MAX_UPLOAD_BYTES if path.startswith("/api/upload") else MAX_BODY_BYTES
+    body_or_error = await _read_request_body_bounded(request, max_bytes)
+    if isinstance(body_or_error, JSONResponse):
+        return body_or_error
+    body = body_or_error
 
     execution = _RouteExecution(request, body)
     if not execution.start():

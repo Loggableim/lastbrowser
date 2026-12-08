@@ -111,6 +111,7 @@ type LastbrowserUpdateStatus = {
   message: string | null;
   startupCheck?: boolean;
   installError?: string | null;
+  managedByStore?: boolean;
 };
 
 type LastbrowserUpdatePreferences = {
@@ -239,6 +240,10 @@ declare global {
           error?: string;
         }>;
         clearDeletedProfileData?: (request: { profileId: string; spacePaths: string[] }) => Promise<{ ok: boolean; cleared: number; error?: string }>;
+        syncWebviewTabPartitions?: (request: {
+          entries: Array<{ tabId: string; profileId: string; spacePath?: string | null; incognito?: boolean }>;
+          knownSpacePaths?: string[];
+        }) => Promise<{ ok: boolean }>;
       };
       sidekick: {
         onboardingStatus: () => Promise<OnboardingStatus>;
@@ -294,6 +299,8 @@ declare global {
           modelProvider?: string | null;
           providerAccountEmail?: string | null;
           profile?: string;
+          backendProfileName?: string;
+          assistant?: { id: string; name: string; instructions: string };
         }) => Promise<{ session?: DesktopSessionSummary & Record<string, unknown> }>;
         getSession: (request: string | { sessionId: string; messages?: boolean; msgLimit?: number; profile?: string; workspacePath?: string }) => Promise<{ session?: DesktopSessionDetail }>;
         renameSession: (request: { sessionId: string; title: string; profile?: string; workspacePath?: string }) => Promise<{ session?: DesktopSessionDetail; [key: string]: unknown }>;
@@ -654,6 +661,14 @@ declare global {
           matchedTarget?: { id: string; url: string } | null;
           error?: string;
         }>;
+      };
+      vault: {
+        status: () => Promise<{ ok: boolean; suite: string; phase: string; vaultRoot: string; deviceRoot: { backend: string; tpm: string; note: string } }>;
+        seal: (request: unknown) => Promise<{ ok: boolean; keyIdHex: string; mode: string; ciphertextBase64: string }>;
+        unsealToCoreOnly: (request: unknown) => Promise<{ ok: boolean; kind: number; keyIdHex: string; byteLength: number }>;
+        useProviderKey: (request: unknown) => Promise<{ ok: boolean; cap_id: string; expires_at: number }>;
+        sealProviderKey: (request: unknown) => Promise<{ ok: boolean; providerId: string; keyIdHex: string; vaultRef: string }>;
+        migrationStatus: () => Promise<{ ok: boolean; phase: string; deviceRoot: unknown; plans: unknown[] }>;
       };
       passwords: {
         open: (request: { profileId: string }) => Promise<boolean>;

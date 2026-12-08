@@ -60,6 +60,7 @@ if (process.isMainFrame && isTrustedPreloadDocumentUrl(window.location.href)) co
     onOpenTab: (callback: (url: string) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, url: string) => callback(url);
       ipcRenderer.on('lastbrowser:browser:openTab', listener);
+      ipcRenderer.send('lastbrowser:browser:openTabReady');
       return () => ipcRenderer.removeListener('lastbrowser:browser:openTab', listener);
     },
     onOpenIncognitoTab: (callback: (url: string) => void) => {
@@ -80,7 +81,20 @@ if (process.isMainFrame && isTrustedPreloadDocumentUrl(window.location.href)) co
     clearData: (options?: { cache?: boolean; cookies?: boolean; storage?: boolean }) =>
       ipcRenderer.invoke('lastbrowser:browser:clearData', options),
     clearDeletedProfileData: (request: { profileId: string; spacePaths: string[] }) =>
-      ipcRenderer.invoke('lastbrowser:browser:clearDeletedProfileData', request)
+      ipcRenderer.invoke('lastbrowser:browser:clearDeletedProfileData', request),
+    syncWebviewTabPartitions: (request: {
+      entries: Array<{ tabId: string; profileId: string; spacePath?: string | null; incognito?: boolean }>;
+      knownSpacePaths?: string[];
+    }) => ipcRenderer.invoke('lastbrowser:browser:syncWebviewTabPartitions', request)
+  },
+  vault: {
+    status: () => ipcRenderer.invoke('lastbrowser:vault:status'),
+    seal: (request: unknown) => ipcRenderer.invoke('lastbrowser:vault:seal', request),
+    unsealToCoreOnly: (request: unknown) => ipcRenderer.invoke('lastbrowser:vault:unseal_to_core_only', request),
+    useProviderKey: (request: unknown) => ipcRenderer.invoke('lastbrowser:vault:use_provider_key', request),
+    sealProviderKey: (request: unknown) => ipcRenderer.invoke('lastbrowser:vault:seal_provider_key', request),
+    migrationStatus: () => ipcRenderer.invoke('lastbrowser:vault:migration_status')
+    // get_raw_key intentionally omitted — forbidden capability
   },
   sidekick: {
     onboardingStatus: () => ipcRenderer.invoke('lastbrowser:sidekick:onboardingStatus'),

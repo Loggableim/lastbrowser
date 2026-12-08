@@ -113,6 +113,19 @@ def _init_schema(conn: sqlite3.Connection) -> None:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
+def _redact_error_record_fields(**fields):
+    from web.api.helpers import _redact_value
+
+    redacted = dict(fields)
+    for key in ("message", "stack", "body", "url", "path"):
+        if isinstance(redacted.get(key), str):
+            redacted[key] = _redact_value(redacted[key])
+    meta = redacted.get("meta")
+    if isinstance(meta, dict):
+        redacted["meta"] = _redact_value(meta)
+    return redacted
+
+
 def log_error(
     *,
     type: str = "js_error",
@@ -136,7 +149,15 @@ def log_error(
     try:
         conn = _get_conn()
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        meta_json = json.dumps(meta or {}, ensure_ascii=False)[:4096]
+        cleaned = _redact_error_record_fields(
+            message=message,
+            stack=stack,
+            url=url,
+            path=path,
+            body=body,
+            meta=meta or {},
+        )
+        meta_json = json.dumps(cleaned.get("meta") or {}, ensure_ascii=False)[:4096]
 
         cur = conn.execute(
             """INSERT INTO webui_errors
@@ -146,16 +167,16 @@ def log_error(
             (
                 now,
                 str(type)[:64],
-                str(message)[:4096],
-                str(stack)[:4096],
-                str(url)[:1024],
+                str(cleaned.get("message") or "")[:4096],
+                str(cleaned.get("stack") or "")[:4096],
+                str(cleaned.get("url") or "")[:1024],
                 int(line or 0),
                 int(col or 0),
                 str(user_agent)[:512],
-                str(path)[:1024],
+                str(cleaned.get("path") or "")[:1024],
                 str(method)[:16],
                 int(status or 0),
-                str(body)[:4096],
+                str(cleaned.get("body") or "")[:4096],
                 meta_json,
             ),
         )
@@ -204,7 +225,9 @@ def get_errors(
             ),
         ).fetchall()
 
-        return [dict(r) for r in rows]
+        from web.api.helpers import _redact_value
+
+        return [_redact_value(dict(r)) for r in rows]
     except Exception as exc:
         logger.exception("Failed to fetch errors: %s", exc)
         return []

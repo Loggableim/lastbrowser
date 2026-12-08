@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createUpdateController } from '../src/main/update-controller.js';
 
 type FakeUpdater = EventEmitter & {
@@ -58,7 +58,8 @@ describe('update controller', () => {
     const controller = createUpdateController({
       updater,
       isPackaged: true,
-      currentVersion: '0.1.3'
+      currentVersion: '0.1.3',
+      platform: 'win32'
     });
 
     expect(updater.autoDownload).toBe(true);
@@ -69,12 +70,65 @@ describe('update controller', () => {
     expect(controller.getStatus().state).toBe('idle');
   });
 
+  it('enables Linux automatic download when GPG verification succeeds', () => {
+    const updater = fakeUpdater();
+    const controller = createUpdateController({
+      updater,
+      isPackaged: true,
+      currentVersion: '0.1.3',
+      platform: 'linux',
+      automaticUpdatesEnabled: true,
+      verifyDownloadedUpdate: () => null
+    });
+
+    expect(updater.autoDownload).toBe(true);
+    expect(updater.autoInstallOnAppQuit).toBe(true);
+    expect(controller.getStatus().state).toBe('idle');
+    updater.emit('update-downloaded', { version: '0.1.4' });
+    expect(controller.getStatus().state).toBe('downloaded');
+  });
+
+  it('rejects Linux download and install when GPG verification fails', async () => {
+    const updater = fakeUpdater();
+    const message = 'The SHA256SUMS signature is not from the expected Lastbrowser release key.';
+    const controller = createUpdateController({
+      updater,
+      isPackaged: true,
+      currentVersion: '0.1.3',
+      platform: 'linux',
+      verifyDownloadedUpdate: () => message
+    });
+
+    updater.emit('update-available', { version: '0.1.4' });
+    updater.emit('update-downloaded', { version: '0.1.4' });
+    expect(controller.getStatus()).toMatchObject({ state: 'error', message, installError: message });
+
+    updater.emit('update-downloaded', { version: '0.1.4' });
+    controller.quitAndInstall();
+    expect(updater.quitCalls).toBe(0);
+
+    const verify = vi.fn(() => message);
+    const retry = createUpdateController({
+      updater,
+      isPackaged: true,
+      currentVersion: '0.1.3',
+      platform: 'linux',
+      automaticUpdatesEnabled: false,
+      verifyDownloadedUpdate: verify
+    });
+    updater.emit('update-available', { version: '0.1.4' });
+    await retry.downloadUpdate();
+    expect(verify).toHaveBeenCalled();
+    expect(retry.getStatus()).toMatchObject({ state: 'error', installError: message });
+  });
+
   it('does not allow downgrades when a saved preview channel is applied at startup', () => {
     const updater = fakeUpdater();
     const controller = createUpdateController({
       updater,
       isPackaged: true,
       currentVersion: '0.1.3',
+      platform: 'win32',
       updateChannel: 'preview'
     });
 
@@ -304,9 +358,16 @@ describe('update controller', () => {
     expect(updater.quitCalls).toBe(1);
   });
 
-  it('never uses the EXE updater for unsupported distribution channels', async () => {
+  it('leaves checks, downloads and installs to the Microsoft Store', async () => {
     const updater = fakeUpdater();
-    const controller = createUpdateController({ updater, isPackaged: true, currentVersion: '1.0.0', unsupportedReason: 'Updated by Microsoft Store' });
+    const controller = createUpdateController({
+      updater,
+      isPackaged: true,
+      currentVersion: '1.0.0',
+      managedByStore: true,
+      forceDevUpdates: true
+    });
+    controller.setPreferences({ automaticUpdatesEnabled: true, channel: 'beta' });
     expect(updater.autoDownload).toBe(false);
     expect(updater.autoInstallOnAppQuit).toBe(false);
     updater.emit('update-downloaded', { version: '1.1.0' });
@@ -315,7 +376,11 @@ describe('update controller', () => {
     await controller.checkForUpdates();
     await controller.downloadUpdate();
     controller.quitAndInstall();
-    expect(controller.getStatus()).toMatchObject({ state: 'disabled', message: 'Updated by Microsoft Store' });
+    expect(controller.getStatus()).toMatchObject({
+      state: 'disabled',
+      managedByStore: true,
+      message: 'Updates are managed by the Microsoft Store.'
+    });
     expect(updater.checkCalls + updater.downloadCalls + updater.quitCalls).toBe(0);
   });
 

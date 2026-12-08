@@ -280,70 +280,102 @@ async function gmailRefresh() {
 //  Render inbox list
 // ── Render inbox list
 // â”€â”€ Render inbox list
+function gmailBuildInboxCard(email, { compact = false } = {}) {
+  const sender = email.from_name || email.from || 'Unbekannt';
+  const subj = email.subject || '(kein Betreff)';
+  const date = gmailFormatDate(email.date_raw || email.date);
+  const senderShort = sender.length > 30 ? sender.slice(0, 28) + '…' : sender;
+  const card = document.createElement('div');
+  card.className = 'gmail-card';
+  card.dataset.id = String(email.id);
+  card.dataset.read = String(email.seen !== false);
+  card.addEventListener('click', () => gmailOpenEmail(String(email.id)));
+  card.title = `${sender} · ${subj}`;
+  if (compact) {
+    card.style.padding = '6px 10px';
+    card.style.gridTemplateColumns = '1fr auto';
+  }
+  const senderEl = document.createElement('span');
+  senderEl.className = 'sender';
+  senderEl.textContent = compact ? sender : senderShort;
+  if (compact) senderEl.style.cssText = 'font-size:11px;max-width:120px;';
+  card.appendChild(senderEl);
+  if (!compact) {
+    const subjectEl = document.createElement('span');
+    subjectEl.className = 'subject';
+    subjectEl.textContent = subj;
+    card.appendChild(subjectEl);
+  }
+  const dateEl = document.createElement('span');
+  dateEl.className = 'date';
+  dateEl.textContent = date;
+  if (compact) dateEl.style.fontSize = '10px';
+  card.appendChild(dateEl);
+  return card;
+}
+
 function renderInbox(data) {
   const emails = data.emails || [];
-
-  // Build email cards HTML
-  let listHtml = '';
-  for (const email of emails) {
-    const sender = email.from_name || email.from || 'Unbekannt';
-    const subj = email.subject || '(kein Betreff)';
-    const date = gmailFormatDate(email.date_raw || email.date);
-    const senderShort = sender.length > 30 ? sender.slice(0, 28) + '…' : sender;
-    listHtml += `<div class="gmail-card" data-id="${email.id}" data-read="${email.seen !== false}" onclick="gmailOpenEmail('${email.id}')" title="${sender} · ${subj}">
-      <span class="sender">${senderShort}</span>
-      <span class="subject">${subj}</span>
-      <span class="date">${date}</span>
-    </div>`;
-  }
+  const folderLabel = GMAIL_FOLDER_LABELS[GMAIL.currentFolder] || GMAIL.currentFolder;
 
   if (emails.length === 0) {
-    const empty = `<div class="gmail-empty"><div class="gmail-empty-icon">📨</div>Keine E-Mails in "${GMAIL_FOLDER_LABELS[GMAIL.currentFolder] || GMAIL.currentFolder}"</div>`;
+    const emptyText = `Keine E-Mails in "${folderLabel}"`;
     const mainList = document.getElementById('gmailMainList');
-    if (mainList) mainList.innerHTML = empty;
+    if (mainList) {
+      mainList.replaceChildren();
+      const empty = document.createElement('div');
+      empty.className = 'gmail-empty';
+      const icon = document.createElement('div');
+      icon.className = 'gmail-empty-icon';
+      icon.textContent = '📨';
+      empty.append(icon, document.createTextNode(emptyText));
+      mainList.appendChild(empty);
+    }
     const sideContent = document.getElementById('gmailContent');
-    if (sideContent) sideContent.innerHTML = empty;
+    if (sideContent) sideContent.replaceChildren();
     const meta = document.getElementById('gmailMainListMeta');
     if (meta) meta.textContent = '📨 Keine E-Mails';
     return;
   }
 
   const accountEmail = GMAIL.accounts.find(a => a.id === GMAIL.currentAccount)?.email || GMAIL.currentAccount;
-  const folderLabel = GMAIL_FOLDER_LABELS[GMAIL.currentFolder] || GMAIL.currentFolder;
-  const metaText = `<span class="count">${data.count || emails.length}</span> E-Mails · ${folderLabel}`;
+  const meta = document.getElementById('gmailMainListMeta');
+  if (meta) {
+    meta.replaceChildren();
+    const count = document.createElement('span');
+    count.className = 'count';
+    count.textContent = String(data.count || emails.length);
+    meta.append(count, document.createTextNode(` E-Mails · ${folderLabel}`));
+  }
 
-  // Render to Main area (#gmailMainList)
   const mainList = document.getElementById('gmailMainList');
   if (mainList) {
-    mainList.innerHTML = listHtml;
-    // Stagger animation
-    mainList.querySelectorAll('.gmail-card').forEach((el, i) => {
-      el.style.animation = `gmailFadeIn 0.25s ease-out ${i * 0.02}s both`;
+    mainList.replaceChildren();
+    emails.forEach((email, i) => {
+      const card = gmailBuildInboxCard(email);
+      card.style.animation = `gmailFadeIn 0.25s ease-out ${i * 0.02}s both`;
+      mainList.appendChild(card);
     });
   }
-  const meta = document.getElementById('gmailMainListMeta');
-  if (meta) meta.innerHTML = metaText;
 
-  // Render to Sidebar content area (compact version — first 8 emails)
   const sideContent = document.getElementById('gmailContent');
   if (sideContent) {
+    sideContent.replaceChildren();
+    const header = document.createElement('div');
+    header.className = 'gmail-list-header';
+    header.style.cssText = 'font-size:11px;padding:6px 10px;';
+    header.textContent = `${data.count || emails.length} E-Mails · ${folderLabel} · ${accountEmail}`;
+    const list = document.createElement('div');
+    list.className = 'gmail-list';
     const maxSide = Math.min(emails.length, 8);
-    let sideHtml = `<div class="gmail-list-header" style="font-size:11px;padding:6px 10px;">${metaText} · <span style="font-size:10px">${accountEmail}</span></div><div class="gmail-list">`;
-    for (let i = 0; i < maxSide; i++) {
-      const e = emails[i];
-      const sender = e.from_name || e.from || 'Unbekannt';
-      const subj = e.subject || '(kein Betreff)';
-      const date = gmailFormatDate(e.date_raw || e.date);
-      sideHtml += `<div class="gmail-card" style="padding:6px 10px;grid-template-columns:1fr auto;" data-id="${e.id}" onclick="gmailOpenEmail('${e.id}')">
-        <span class="sender" style="font-size:11px;max-width:120px;">${sender}</span>
-        <span class="date" style="font-size:10px;">${date}</span>
-      </div>`;
-    }
+    for (let i = 0; i < maxSide; i++) list.appendChild(gmailBuildInboxCard(emails[i], { compact: true }));
+    sideContent.append(header, list);
     if (emails.length > 8) {
-      sideHtml += `<div style="padding:6px 10px;font-size:11px;color:var(--muted);text-align:center;">+${emails.length - 8} weitere in der Hauptansicht</div>`;
+      const more = document.createElement('div');
+      more.style.cssText = 'padding:6px 10px;font-size:11px;color:var(--muted);text-align:center;';
+      more.textContent = `+${emails.length - 8} weitere in der Hauptansicht`;
+      sideContent.appendChild(more);
     }
-    sideHtml += '</div>';
-    sideContent.innerHTML = sideHtml;
   }
 }
 
@@ -415,32 +447,59 @@ function renderDetailInPane(data, id) {
   const isHtml = data.content_type === 'html' && data.body_html;
   const truncated = body.length > 15000 ? body.slice(0, 15000) + '\n\n[... weitergekürzt]' : body;
 
-  let bodyHtml = '';
+  detailScroll.replaceChildren();
+  const head = document.createElement('div');
+  head.className = 'gmail-detail-head';
+  const title = document.createElement('h3');
+  title.style.cssText = 'margin:0 0 10px;font-size:18px;color:var(--text);line-height:1.3;';
+  title.textContent = data.subject || '(kein Betreff)';
+  head.appendChild(title);
+  const meta = document.createElement('div');
+  meta.className = 'gmail-detail-meta';
+  meta.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--muted);';
+  [['📤', data.from || 'Unbekannt'], ['📅', data.date || ''], ['📥', data.to || '']].forEach(([icon, value]) => {
+    if (value) {
+      const line = document.createElement('span');
+      line.textContent = `${icon} ${value}`;
+      meta.appendChild(line);
+    }
+  });
+  if (data.attachments && data.attachments.length) {
+    const attach = document.createElement('span');
+    attach.textContent = `📎 ${data.attachments.join(', ')}`;
+    meta.appendChild(attach);
+  }
+  head.appendChild(meta);
+  detailScroll.appendChild(head);
+
   if (isHtml && data.body_html) {
-    // Sanitize HTML — strip scripts, event handlers, dangerous tags
-    const sanitized = gmailSanitizeHtml(data.body_html.slice(0, 30000));
-    bodyHtml = `<div class="gmail-email-body">${sanitized}</div>`;
+    const bodyWrap = document.createElement('div');
+    bodyWrap.className = 'gmail-email-body';
+    bodyWrap.innerHTML = gmailSanitizeHtml(data.body_html.slice(0, 30000));
+    detailScroll.appendChild(bodyWrap);
   } else {
-    bodyHtml = `<div class="gmail-email-body gmail-email-body--text">${escHtml(truncated)}</div>`;
+    const bodyWrap = document.createElement('div');
+    bodyWrap.className = 'gmail-email-body gmail-email-body--text';
+    bodyWrap.textContent = truncated;
+    detailScroll.appendChild(bodyWrap);
   }
 
-  detailScroll.innerHTML = `
-    <div class="gmail-detail-head">
-      <h3 style="margin:0 0 10px;font-size:18px;color:var(--text);line-height:1.3;">${data.subject || '(kein Betreff)'}</h3>
-      <div class="gmail-detail-meta" style="display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--muted);">
-        <span>📤 ${data.from || 'Unbekannt'}</span>
-        <span>📅 ${data.date || ''}</span>
-        ${data.to ? `<span>📥 ${data.to}</span>` : ''}
-        ${data.attachments && data.attachments.length ? `<span>📎 ${data.attachments.join(', ')}</span>` : ''}
-      </div>
-    </div>
-    ${bodyHtml}
-    <div style="display:flex;gap:8px;padding:10px 0;border-top:1px solid var(--border);margin-top:8px;">
-      <button onclick="gmailToggleDetailFullscreen()" style="padding:6px 14px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);cursor:pointer;font-size:12px;" id="gmailDetailFsBtn">⛶ Vollbild</button>
-      <button onclick="gmailDeleteEmail('${id}')" style="padding:6px 14px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:#ef4444;cursor:pointer;font-size:12px;">🗑️ Löschen</button>
-      <button onclick="gmailMoveEmail('${id}')" style="padding:6px 14px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);cursor:pointer;font-size:12px;">📂 Verschieben</button>
-      <button onclick="gmailReplyDraft('${id}')" style="padding:6px 14px;border-radius:6px;border:1px solid var(--border);background:var(--accent);color:var(--accent-text);cursor:pointer;font-size:12px;font-weight:600;">✉️ Antworten</button>
-    </div>`;
+  const actions = document.createElement('div');
+  actions.style.cssText = 'display:flex;gap:8px;padding:10px 0;border-top:1px solid var(--border);margin-top:8px;';
+  const mkBtn = (label, onClick, extra = '') => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.style.cssText = 'padding:6px 14px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);cursor:pointer;font-size:12px;' + extra;
+    btn.textContent = label;
+    btn.addEventListener('click', onClick);
+    return btn;
+  };
+  const fsBtn = mkBtn('⛶ Vollbild', () => gmailToggleDetailFullscreen());
+  fsBtn.id = 'gmailDetailFsBtn';
+  actions.append(fsBtn, mkBtn('🗑️ Löschen', () => gmailDeleteEmail(id), 'color:#ef4444;'),
+    mkBtn('📂 Verschieben', () => gmailMoveEmail(id)),
+    mkBtn('✉️ Antworten', () => gmailReplyDraft(id), 'background:var(--accent);color:var(--accent-text);font-weight:600;'));
+  detailScroll.appendChild(actions);
 }
 
 // ── Close detail / reading pane ──
@@ -1233,7 +1292,7 @@ function gmailStreamSummaryForEmail() {
         if (_gmailSummaryAborted) { reader.cancel(); return; }
         reader.read().then(({ done, value }) => {
           if (done) {
-            if (summaryBody && summaryBody.querySelector('.gmail-ai-streaming')) summaryBody.innerHTML = summaryText;
+            if (summaryBody && summaryBody.querySelector('.gmail-ai-streaming')) summaryBody.textContent = summaryText;
             gmailAIGenerateDraft(_gmailCurrentEmailId);
             gmailAIFetchRelated(_gmailCurrentEmailId);
             return;
@@ -1245,7 +1304,13 @@ function gmailStreamSummaryForEmail() {
             if (!line.startsWith('data: ')) continue;
             try {
               const data = JSON.parse(line.slice(6));
-              if (data.token) { summaryText += data.token; summaryBody.innerHTML = summaryText + '<span class="gmail-ai-streaming"></span>'; }
+              if (data.token) {
+                summaryText += data.token;
+                summaryBody.textContent = summaryText;
+                const cursor = document.createElement('span');
+                cursor.className = 'gmail-ai-streaming';
+                summaryBody.appendChild(cursor);
+              }
               if (data.done) break;
             } catch {}
           }

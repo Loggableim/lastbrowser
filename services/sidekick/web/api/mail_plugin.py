@@ -6,31 +6,25 @@ import os
 import re
 import threading
 from urllib.parse import parse_qs
-from cryptography.fernet import Fernet
 from web.api._home import get_webui_home
 from web.api.helpers import j, bad
+from tools.mail_secrets import decrypt_mail_secret, encrypt_mail_secret
+
 _LOCK = threading.RLock()
+
+
 def _root():
     root = get_webui_home() / "mail-plugin"
     root.mkdir(parents=True, exist_ok=True)
     return root
-def _cipher():
-    path = _root() / "secret.key"
-    if not path.exists():
-        # Exclusive creation prevents replacing the key used by other Spaces.
-        try:
-            with path.open("xb") as file:
-                file.write(Fernet.generate_key())
-            path.chmod(0o600)
-        except FileExistsError:
-            pass
-    return Fernet(path.read_bytes())
+
+
 def _path(workspace):
     if not isinstance(workspace, str) or not workspace.strip() or len(workspace) > 4096:
         raise ValueError("Ein Space muss ausgewählt sein.")
     # Space paths can contain Windows separators; never use them as filenames.
     return _root() / (hashlib.sha256(workspace.encode()).hexdigest() + ".json")
-def load(workspace, secrets=False):
+def load(workspace):
     with _LOCK:
         path = _path(workspace)
         cfg = json.loads(path.read_text("utf-8")) if path.exists() else {"enabled": False, "accounts": {}}
@@ -38,10 +32,20 @@ def load(workspace, secrets=False):
         for key, stored in cfg.get("accounts", {}).items():
             account = {k: v for k, v in stored.items() if k != "secret"}
             account["has_password"] = bool(stored.get("secret"))
-            if secrets and stored.get("secret"):
-                account["password"] = _cipher().decrypt(stored["secret"].encode()).decode()
             accounts[key] = account
         return {"enabled": bool(cfg.get("enabled")), "accounts": accounts, "workspace": workspace}
+
+
+def _account_secret(workspace, account_id: str) -> str:
+    with _LOCK:
+        path = _path(workspace)
+        if not path.exists():
+            raise ValueError("Das Mailkonto ist in diesem Space nicht eingerichtet.")
+        cfg = json.loads(path.read_text("utf-8"))
+        stored = cfg.get("accounts", {}).get(account_id)
+        if not isinstance(stored, dict) or not stored.get("secret"):
+            raise ValueError("Das Mailkonto ist in diesem Space nicht eingerichtet.")
+        return decrypt_mail_secret(stored["secret"], get_webui_home())
 def save(workspace, body):
     with _LOCK:
         path = _path(workspace)
@@ -74,7 +78,7 @@ def save(workspace, body):
             password = str(account.get("password", ""))
             if gmail:
                 password = password.replace(" ", "")
-            stored["secret"] = _cipher().encrypt(password.encode()).decode() if password else cfg["accounts"].get(key, {}).get("secret", "")
+            stored["secret"] = encrypt_mail_secret(password, get_webui_home()) if password else cfg["accounts"].get(key, {}).get("secret", "")
             if not stored["secret"]:
                 raise ValueError("Ein Passwort oder App-Passwort eingeben.")
             cfg["accounts"][key] = stored
@@ -84,12 +88,14 @@ def save(workspace, body):
         os.replace(temp, path)
         return load(workspace)
 def settings(workspace, account):
-    cfg = load(workspace, secrets=True)
+    cfg = load(workspace)
     if not cfg["enabled"]:
         raise ValueError("Mail ist in diesem Space deaktiviert.")
     selected = cfg["accounts"].get(account)
     if not selected:
         raise ValueError("Das Mailkonto ist in diesem Space nicht eingerichtet.")
+    selected = dict(selected)
+    selected["password"] = _account_secret(workspace, account)
     return selected
 def handle(handler, parsed, body=None):
     from web.api import gmail_tools as mail

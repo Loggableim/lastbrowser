@@ -236,7 +236,8 @@ function Main {
 
     Write-Host ""
     Write-Host "  Reinstall:" -ForegroundColor Cyan
-    Write-Host "  irm https://raw.githubusercontent.com/Loggableim/sidekick-agent/master/install.ps1 | iex" -ForegroundColor Green
+    Write-Host "  LastBrowser Windows installs are Microsoft Store / MSIX only." -ForegroundColor White
+    Write-Host "  Legacy irm|iex bootstrap is disabled and will not be advertised." -ForegroundColor Gray
     Write-Host ""
 
     exit $script:ExitCode
@@ -250,9 +251,9 @@ try {
     Write-Host ""
     Write-Err "Uninstall failed: $_"
     Write-Host ""
-    Write-Info "Try running the script directly:"
-    Write-Host "  Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/Loggableim/sidekick-agent/master/uninstall.ps1' -OutFile uninstall.ps1" -ForegroundColor Yellow
+    Write-Info "Run the local uninstall.ps1 from a Store/MSIX or monorepo checkout:"
     Write-Host "  .\uninstall.ps1" -ForegroundColor Yellow
+    Write-Host "  Remote irm|iex bootstrap is not supported." -ForegroundColor Gray
     Write-Host ""
     exit 1
 }

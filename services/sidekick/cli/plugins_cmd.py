@@ -113,6 +113,52 @@ def _sanitize_plugin_name(name: str, plugins_dir: Path) -> Path:
     return target
 
 
+_PLUGIN_DIGEST_FILENAME = ".sidekick-plugin-digest"
+
+
+def _require_plugin_digest() -> bool:
+    """Integrated / production installs must pin a digest or approved ref."""
+    if os.environ.get("SIDEKICK_ALLOW_UNPINNED_PLUGINS", "").strip() in {"1", "true", "yes"}:
+        return False
+    if os.environ.get("SIDEKICK_REQUIRE_PLUGIN_DIGEST", "").strip() in {"1", "true", "yes"}:
+        return True
+    return os.environ.get("LASTBROWSER_INTEGRATED", "").strip() == "1"
+
+
+def _pin_looks_like_commit(pin: str) -> bool:
+    return bool(pin) and len(pin) >= 7 and all(ch in "0123456789abcdef" for ch in pin.lower())
+
+
+def _split_plugin_pin(identifier: str) -> tuple[str, Optional[str]]:
+    """Split ``owner/repo@ref`` / ``url#ref`` into ``(base, pin)``.
+
+    ``git@host:path`` keeps the leading ``git@`` and only treats a trailing
+    ``@ref`` / ``#ref`` after the repo path as a pin.
+    """
+    raw = str(identifier or "").strip()
+    if not raw:
+        return raw, None
+    if "#" in raw:
+        base, pin = raw.rsplit("#", 1)
+        pin = pin.strip()
+        return base, pin or None
+    if raw.startswith("git@"):
+        # git@github.com:owner/repo.git@v1 — only split the final @ref
+        host_and_path, sep, maybe_pin = raw.rpartition("@")
+        if sep and maybe_pin and "/" not in maybe_pin and ":" not in maybe_pin:
+            # host_and_path still starts with "git" from the first @; rebuild.
+            # raw = "git@github.com:owner/repo.git@v1"
+            # rpartition → ("git@github.com:owner/repo.git", "@", "v1")
+            return host_and_path, maybe_pin
+        return raw, None
+    if "@" in raw:
+        base, pin = raw.rsplit("@", 1)
+        pin = pin.strip()
+        if pin and "/" not in pin and ":" not in pin:
+            return base, pin
+    return raw, None
+
+
 def _resolve_git_url(identifier: str) -> str:
     """Turn an identifier into a cloneable Git URL.
 
@@ -121,24 +167,78 @@ def _resolve_git_url(identifier: str) -> str:
     - Full URL: git@github.com:owner/repo.git
     - Full URL: ssh://git@github.com/owner/repo.git
     - Shorthand: owner/repo  →  https://github.com/owner/repo.git
+    - Optional pin: owner/repo@abcdef / url#v1.2.3
 
-    NOTE: ``http://`` and ``file://`` schemes are accepted but will trigger a
-    security warning at install time.
+    NOTE: ``http://`` and ``file://`` schemes are rejected in production
+    install paths (HTTPS / git@ / ssh:// / owner/repo only).
     """
+    base, _pin = _split_plugin_pin(identifier)
     # Already a URL
-    if identifier.startswith(("https://", "http://", "git@", "ssh://", "file://")):
-        return identifier
+    if base.startswith(("https://", "http://", "git@", "ssh://", "file://")):
+        return base
 
     # owner/repo shorthand
-    parts = identifier.strip("/").split("/")
+    parts = base.strip("/").split("/")
     if len(parts) == 2:
         owner, repo = parts
         return f"https://github.com/{owner}/{repo}.git"
 
     raise ValueError(
         f"Invalid plugin identifier: '{identifier}'. "
-        "Use a Git URL or owner/repo shorthand."
+        "Use a Git URL or owner/repo shorthand, optionally with @ref / #ref."
     )
+
+
+def _write_plugin_digest(target: Path, digest: str) -> None:
+    digest_path = target / _PLUGIN_DIGEST_FILENAME
+    digest_path.write_text(digest.strip() + "\n", encoding="utf-8")
+
+
+def _read_plugin_digest(target: Path) -> Optional[str]:
+    digest_path = target / _PLUGIN_DIGEST_FILENAME
+    try:
+        value = digest_path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return None
+    return value or None
+
+
+def _git_rev_parse(git_exe: str, repo: Path, ref: str = "HEAD") -> str:
+    result = subprocess.run(
+        [git_exe, "rev-parse", ref],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        cwd=str(repo),
+    )
+    if result.returncode != 0:
+        err = (result.stderr or result.stdout or "").strip()
+        raise PluginOperationError(f"Could not resolve git ref '{ref}': {err or 'rev-parse failed'}")
+    return result.stdout.strip()
+
+
+def _checkout_and_verify_pin(git_exe: str, repo: Path, pin: str) -> str:
+    """Checkout ``pin`` and return the resolved commit SHA."""
+    result = subprocess.run(
+        [git_exe, "checkout", "--force", pin],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=str(repo),
+    )
+    if result.returncode != 0:
+        err = (result.stderr or result.stdout or "").strip()
+        raise PluginOperationError(f"Could not checkout approved plugin ref '{pin}': {err}")
+    digest = _git_rev_parse(git_exe, repo, "HEAD")
+    # When the pin looks like a full or abbreviated commit, require a match.
+    if _pin_looks_like_commit(pin):
+        if not digest.lower().startswith(pin.lower()) and digest.lower() != pin.lower():
+            raise PluginOperationError(
+                f"Plugin digest mismatch: checked out {digest}, expected pin {pin}."
+            )
+    return digest
 
 
 def _repo_name_from_url(url: str) -> str:
@@ -350,10 +450,25 @@ def _install_plugin_core(identifier: str, *, force: bool) -> tuple[Path, dict, s
     """
     import tempfile
 
+    _base, pin = _split_plugin_pin(identifier)
     try:
         git_url = _resolve_git_url(identifier)
     except ValueError as e:
         raise PluginOperationError(str(e)) from e
+
+    if git_url.startswith(("http://", "file://")):
+        scheme = git_url.split(":", 1)[0]
+        raise PluginOperationError(
+            f"Refusing insecure plugin URL scheme ({scheme}://). "
+            "Use https:// or git@ with a pinned ref."
+        )
+
+    if _require_plugin_digest() and not pin:
+        raise PluginOperationError(
+            "Plugin installs require an approved digest or pinned ref "
+            "(owner/repo@sha or url#tag). Set SIDEKICK_ALLOW_UNPINNED_PLUGINS=1 "
+            "only for local development."
+        )
 
     plugins_dir = _plugins_dir()
 
@@ -364,12 +479,21 @@ def _install_plugin_core(identifier: str, *, force: bool) -> tuple[Path, dict, s
         if not git_exe:
             raise PluginOperationError("git is not installed or not in PATH.")
 
+        if pin and _pin_looks_like_commit(pin):
+            # Commit pins need history; clone then checkout the approved digest.
+            clone_cmd = [git_exe, "clone", git_url, str(tmp_target)]
+        else:
+            clone_cmd = [git_exe, "clone", "--depth", "1"]
+            if pin:
+                clone_cmd.extend(["--branch", pin])
+            clone_cmd.extend([git_url, str(tmp_target)])
+
         try:
             result = subprocess.run(
-                [git_exe, "clone", "--depth", "1", git_url, str(tmp_target)],
+                clone_cmd,
                 capture_output=True,
                 text=True,
-                timeout=60,
+                timeout=120,
             )
         except FileNotFoundError as e:
             raise PluginOperationError(
@@ -377,12 +501,18 @@ def _install_plugin_core(identifier: str, *, force: bool) -> tuple[Path, dict, s
             ) from e
         except subprocess.TimeoutExpired as e:
             raise PluginOperationError(
-                "Git clone timed out after 60 seconds.",
+                "Git clone timed out after 120 seconds.",
             ) from e
 
         if result.returncode != 0:
             err = (result.stderr or result.stdout or "").strip()
             raise PluginOperationError(f"Git clone failed:\n{err}")
+
+        if pin:
+            digest = _checkout_and_verify_pin(git_exe, tmp_target, pin)
+        else:
+            digest = _git_rev_parse(git_exe, tmp_target, "HEAD")
+        _write_plugin_digest(tmp_target, digest)
 
         manifest = _read_manifest(tmp_target)
         plugin_name = manifest.get("name") or _repo_name_from_url(git_url)
@@ -457,9 +587,10 @@ def cmd_install(
 
     if git_url.startswith(("http://", "file://")):
         console.print(
-            "[yellow]Warning:[/yellow] Using insecure/local URL scheme. "
-            "Consider using https:// or git@ for production installs.",
+            "[red]Error:[/red] Refusing insecure plugin URL scheme "
+            f"({git_url.split(':', 1)[0]}://). Use https:// or git@ with a pinned ref.",
         )
+        sys.exit(1)
 
     console.print(f"[dim]Cloning {git_url}...[/dim]")
 
@@ -1319,9 +1450,13 @@ def dashboard_install_plugin(
     try:
         git_url = _resolve_git_url(identifier)
         if git_url.startswith(("http://", "file://")):
-            warnings.append(
-                "Insecure URL scheme; prefer https:// or git@ for production installs.",
-            )
+            return {
+                "ok": False,
+                "error": (
+                    f"Refusing insecure plugin URL scheme "
+                    f"({git_url.split(':', 1)[0]}://). Use https:// or git@."
+                ),
+            }
     except ValueError:
         pass
 
@@ -1510,10 +1645,43 @@ def dashboard_update_user_plugin(name: str) -> dict[str, Any]:
     return {"ok": True, "name": name, "output": msg, "unchanged": unchanged}
 
 
-def _git_pull_plugin_dir(target: Path) -> tuple[bool, str]:
+def _git_pull_plugin_dir(target: Path, *, approved_digest: Optional[str] = None) -> tuple[bool, str]:
     git_exe = _resolve_git_executable()
     if not git_exe:
         return False, "git is not installed or not in PATH."
+
+    pinned = approved_digest or _read_plugin_digest(target)
+    if _require_plugin_digest() and not pinned:
+        return (
+            False,
+            "Plugin update refused: no approved digest on disk. "
+            "Reinstall with owner/repo@sha (or set SIDEKICK_ALLOW_UNPINNED_PLUGINS=1 for dev).",
+        )
+
+    if pinned:
+        # Stage at the previously approved digest only — never float to tip.
+        try:
+            before = _git_rev_parse(git_exe, target, "HEAD")
+            fetch = subprocess.run(
+                [git_exe, "fetch", "--all", "--tags"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                cwd=str(target),
+            )
+            if fetch.returncode != 0:
+                err = (fetch.stderr or fetch.stdout or "").strip()
+                return False, err or "git fetch failed."
+            digest = _checkout_and_verify_pin(git_exe, target, pinned)
+            _write_plugin_digest(target, digest)
+            if digest == before:
+                return True, "Already up to date"
+            return True, f"Updated to approved digest {digest}"
+        except PluginOperationError as exc:
+            return False, str(exc)
+        except subprocess.TimeoutExpired:
+            return False, "Git fetch timed out after 60 seconds."
+
     try:
         result = subprocess.run(
             [git_exe, "pull", "--ff-only"],
@@ -1530,6 +1698,11 @@ def _git_pull_plugin_dir(target: Path) -> tuple[bool, str]:
     if result.returncode != 0:
         err = (result.stderr or "").strip() or result.stdout.strip()
         return False, err or "git pull failed."
+    try:
+        digest = _git_rev_parse(git_exe, target, "HEAD")
+        _write_plugin_digest(target, digest)
+    except PluginOperationError:
+        pass
     return True, result.stdout.strip()
 
 

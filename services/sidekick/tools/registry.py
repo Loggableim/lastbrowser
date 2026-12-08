@@ -387,11 +387,24 @@ class ToolRegistry:
         entry = self.get_entry(name)
         if not entry:
             return json.dumps({"error": f"Unknown tool: {name}"})
+        if entry.toolset.startswith("mcp-"):
+            try:
+                from tools.mcp_authorization import ensure_mcp_tool_authorized
+
+                denial = ensure_mcp_tool_authorized(name, args)
+                if denial:
+                    return denial
+            except Exception as exc:
+                logger.warning("MCP authorization check failed for %s: %s", name, exc)
+                return json.dumps({"error": f"MCP authorization failed: {exc}"})
         try:
-            if entry.is_async:
-                from model_tools import _run_async
-                return _run_async(entry.handler(args, **kwargs))
-            return entry.handler(args, **kwargs)
+            from runtime.run_authority import authority_sensitive_dispatch
+
+            with authority_sensitive_dispatch():
+                if entry.is_async:
+                    from model_tools import _run_async
+                    return _run_async(entry.handler(args, **kwargs))
+                return entry.handler(args, **kwargs)
         except Exception as e:
             logger.exception("Tool %s dispatch error: %s", name, e)
             return json.dumps({"error": f"Tool execution failed: {type(e).__name__}: {e}"})

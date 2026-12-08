@@ -6,45 +6,13 @@ Common issues, their root causes, and how to fix them.
 
 ## Installation
 
-### Windows PowerShell installer
+### Windows installer (Store / MSIX only)
 
-**One-liner:**
-```powershell
-irm https://raw.githubusercontent.com/Loggableim/sidekick-agent/master/install.ps1 | iex
-```
+Legacy PowerShell remote bootstrap (`irm … | iex`, mutable-branch re-download, and piping `astral.sh/uv/install.ps1` to `iex`) is **disabled**.
 
-**What it does:**
-- Installs Sidekick under `%LOCALAPPDATA%\sidekick\`
-- Installs Python 3.11+ via `uv` (if not found) — requires admin/UAC
-- Installs Portable Git (if not found) — requires admin/UAC
-- Creates a Python virtual environment and installs Sidekick + all dependencies
-- Creates a **desktop shortcut** for the WebUI dashboard
-- **Opens the WebUI dashboard** in your default browser
-- Sets `SIDEKICK_HOME` and `SIDEKICK_GIT_BASH_PATH` user environment variables
+**Supported Windows distribution:** install LastBrowser from the **Microsoft Store / MSIX** package only.
 
-**Requirements:**
-- Windows 10+ / Windows Server 2019+
-- PowerShell 5.1+ (comes with Windows 10+)
-- Internet connection
-
-**Admin/UAC required.** The standard installer needs admin rights for: configuring `hosts` aliases, setting system environment variables, installing optional toolchains (e.g. build tools), and registering an uninstall entry. While most files are installed under your user profile, these operations require elevation.
-
-**Portable mode (no admin):** If you cannot or prefer not to grant admin rights, use Portable mode:
-
-```powershell
-# Download the script first, then run with -Mode Portable
-Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/Loggableim/sidekick-agent/master/install.ps1' -OutFile install.ps1
-.\install.ps1 -Mode Portable -NoPrompt -SkipOptionalTools
-```
-
-Portable mode skips:
-- UAC elevation / admin check
-- Hosts file alias (`http://sidekick:9119`)
-- Machine-wide environment variables
-- winget/choco/scoop package installation (use `-SkipOptionalTools`)
-- Windows uninstall entry registration
-
-Core functionality (CLI, WebUI, Git, Python venv, skills, sessions) works identically.
+Developers working from this monorepo should use the `apps/desktop` Store packaging path (`npm --workspace apps/desktop run package:*` / Store preflight). Do not re-enable network self-bootstrap.
 
 **Common failures:**
 - **PowerShell execution policy:** If you see a security error, run:

@@ -84,8 +84,10 @@ describe('browser tabs', () => {
     const tab2 = createInitialTab('https://github.com');
     const tabs = [tab1, tab2];
 
-    const withFavicon = updateTabFavicon(tabs, tab1.id, 'https://example.com/favicon.ico');
-    expect(withFavicon.find((t) => t.id === tab1.id)?.favicon).toBe('https://example.com/favicon.ico');
+    const rejectedRemote = updateTabFavicon(tabs, tab1.id, 'https://example.com/favicon.ico');
+    expect(rejectedRemote.find((t) => t.id === tab1.id)?.favicon).toBeUndefined();
+    const withFavicon = updateTabFavicon(tabs, tab1.id, 'data:image/png;base64,aaa');
+    expect(withFavicon.find((t) => t.id === tab1.id)?.favicon).toBe('data:image/png;base64,aaa');
     expect(withFavicon.find((t) => t.id === tab2.id)?.favicon).toBeUndefined();
 
     const withLoading = updateTabLoading(withFavicon, tab2.id, true);

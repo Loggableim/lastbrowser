@@ -8,7 +8,7 @@ import os
 import threading
 from pathlib import Path
 
-from runtime.file_safety import get_read_block_error
+from runtime.file_safety import get_read_block_error, is_outside_safe_root, is_write_denied
 from tools.binary_extensions import has_binary_extension
 from tools.file_operations import (
     ShellFileOperations,
@@ -795,6 +795,14 @@ def write_file_tool(path: str, content: str, task_id: str = "default") -> str:
     sensitive_err = _check_sensitive_path(path, task_id)
     if sensitive_err:
         return tool_error(sensitive_err)
+    try:
+        _early_resolved = str(_resolve_path_for_task(path, task_id))
+    except Exception:
+        _early_resolved = path
+    if is_write_denied(_early_resolved) or is_outside_safe_root(_early_resolved):
+        return tool_error(
+            f"Access denied: {path} is outside the active workspace or on the write denylist."
+        )
     if _is_internal_file_status_text(content):
         return tool_error(
             "Refusing to write internal read_file status text as file content. "
@@ -950,6 +958,17 @@ def search_tool(pattern: str, target: str = "content", path: str = ".",
     """Search for content or files."""
     try:
         offset, limit = normalize_search_pagination(offset, limit)
+        try:
+            _search_root = str(_resolve_path_for_task(path or ".", task_id))
+        except Exception:
+            _search_root = path or "."
+        if is_outside_safe_root(_search_root):
+            return json.dumps({
+                "error": (
+                    f"Access denied: search path '{path}' is outside the "
+                    "active workspace."
+                ),
+            }, ensure_ascii=False)
 
         # Track searches to detect *consecutive* repeated search loops.
         # Include pagination args so users can page through truncated

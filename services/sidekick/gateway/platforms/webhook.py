@@ -6,6 +6,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -14,6 +15,14 @@ from runtime.gateway.platforms.base import BasePlatformAdapter, MessageEvent, Me
 from shared.constants import get_sidekick_home
 
 logger = logging.getLogger(__name__)
+
+# Reject signed deliveries older than this (replay window).
+_WEBHOOK_MAX_AGE_SEC = 300
+# Allow mild clock skew into the future.
+_WEBHOOK_FUTURE_SKEW_SEC = 60
+# In-memory delivery dedup (per process). Keys expire after the replay window.
+_DELIVERY_DEDUP_LOCK = threading.Lock()
+_SEEN_DELIVERIES: dict[str, float] = {}
 
 
 def check_webhook_requirements() -> bool:
@@ -129,8 +138,27 @@ class WebhookAdapter(BasePlatformAdapter):
 
         body = await request.read()
         secret = str(route.get("secret") or self._global_secret or "")
-        if secret and not _valid_signature(body, secret, request.headers):
-            return web.json_response({"error": "invalid signature"}, status=401)
+        timestamp, delivery_id = _extract_delivery_meta(request.headers, body)
+
+        if secret:
+            if not timestamp or not delivery_id:
+                return web.json_response(
+                    {
+                        "error": (
+                            "signed webhooks require X-Sidekick-Timestamp and "
+                            "X-Sidekick-Delivery-Id (included in the signature)"
+                        )
+                    },
+                    status=401,
+                )
+            if not _timestamp_fresh(timestamp):
+                return web.json_response({"error": "stale or skewed webhook timestamp"}, status=401)
+            if not _valid_signature(body, secret, request.headers, timestamp, delivery_id):
+                return web.json_response({"error": "invalid signature"}, status=401)
+            if not _claim_delivery(name, delivery_id):
+                return web.json_response({"ok": True, "duplicate": True, "delivery_id": delivery_id})
+        elif delivery_id and not _claim_delivery(name, delivery_id):
+            return web.json_response({"ok": True, "duplicate": True, "delivery_id": delivery_id})
 
         payload = _decode_payload(body)
         event_type = _event_type(request.headers, payload)
@@ -141,11 +169,12 @@ class WebhookAdapter(BasePlatformAdapter):
         if self._msg_handler is None:
             return web.json_response({"error": "webhook handler not registered"}, status=503)
 
+        stable_id = delivery_id or f"{name}-{int(time.time() * 1000)}"
         event = MessageEvent(
             platform="webhook",
             chat_id=name,
             user_id=str(getattr(request, "remote", "") or "webhook"),
-            message_id=f"{name}-{int(time.time() * 1000)}",
+            message_id=stable_id,
             text=_event_text(route, payload, event_type),
             chat_name=name,
             user_name=event_type or "webhook",
@@ -157,6 +186,8 @@ class WebhookAdapter(BasePlatformAdapter):
                 "payload": payload,
                 "deliver": route.get("deliver", "log"),
                 "deliver_only": bool(route.get("deliver_only")),
+                "delivery_id": delivery_id,
+                "timestamp": timestamp,
             },
         )
         await self._msg_handler(event)
@@ -182,10 +213,71 @@ class WebhookAdapter(BasePlatformAdapter):
         return routes
 
 
-def _valid_signature(body: bytes, secret: str, headers: Any) -> bool:
+def _extract_delivery_meta(headers: Any, body: bytes) -> tuple[str, str]:
+    timestamp = str(
+        headers.get("X-Sidekick-Timestamp")
+        or headers.get("X-Webhook-Timestamp")
+        or ""
+    ).strip()
+    delivery_id = str(
+        headers.get("X-Sidekick-Delivery-Id")
+        or headers.get("X-GitHub-Delivery")
+        or headers.get("X-Webhook-Delivery-Id")
+        or ""
+    ).strip()
+    if not delivery_id and body:
+        # Last resort: stable hash of body for unsigned loopback callers that
+        # omit an id; signed callers must supply an explicit delivery id.
+        delivery_id = ""
+    return timestamp, delivery_id
+
+
+def _timestamp_fresh(timestamp: str, *, now: float | None = None) -> bool:
+    try:
+        ts = int(timestamp)
+    except (TypeError, ValueError):
+        return False
+    current = time.time() if now is None else now
+    if ts > current + _WEBHOOK_FUTURE_SKEW_SEC:
+        return False
+    if current - ts > _WEBHOOK_MAX_AGE_SEC:
+        return False
+    return True
+
+
+def _claim_delivery(route: str, delivery_id: str, *, now: float | None = None) -> bool:
+    """Atomically claim a delivery id for ``route``. False if already seen."""
+    if not delivery_id:
+        return True
+    key = f"{route}:{delivery_id}"
+    current = time.time() if now is None else now
+    expires_at = current + _WEBHOOK_MAX_AGE_SEC
+    with _DELIVERY_DEDUP_LOCK:
+        # Opportunistic cleanup of expired entries.
+        stale = [k for k, exp in _SEEN_DELIVERIES.items() if exp <= current]
+        for k in stale:
+            _SEEN_DELIVERIES.pop(k, None)
+        if key in _SEEN_DELIVERIES and _SEEN_DELIVERIES[key] > current:
+            return False
+        _SEEN_DELIVERIES[key] = expires_at
+        return True
+
+
+def _signed_payload(timestamp: str, delivery_id: str, body: bytes) -> bytes:
+    return f"{timestamp}.{delivery_id}.".encode("utf-8") + body
+
+
+def _valid_signature(
+    body: bytes,
+    secret: str,
+    headers: Any,
+    timestamp: str,
+    delivery_id: str,
+) -> bool:
+    """HMAC over ``timestamp.delivery_id.`` + body (anti-replay binding)."""
     expected = "sha256=" + hmac.new(
         secret.encode("utf-8"),
-        body,
+        _signed_payload(timestamp, delivery_id, body),
         hashlib.sha256,
     ).hexdigest()
     supplied = (

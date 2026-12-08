@@ -59,6 +59,7 @@ export async function independentIpcRequest(controller: IndependentController | 
   }
 }
 export type IndependentControllerOptions = {
+  onShellPartitions?: (partitions: readonly string[]) => void;
   userDataDir: string; isShell: (contents: WebContents) => boolean; apiRequest: IndependentApiRequest;
   attachSession: (session: Session) => void;
   hardwareProbe?: typeof scanLocalAiHardware;
@@ -132,6 +133,18 @@ export class IndependentController {
     } catch (error: any) {
       if (error?.code !== 'ENOENT') throw error; // corrupt mappings never silently become new accounts
     }
+    this.publishShellPartitions();
+  }
+  /** Expose Main-owned Space partitions so shell webviews cannot attach across Spaces. */
+  publishShellPartitions(): string[] {
+    const partitions = new Set<string>();
+    for (const binding of this.bindings.values()) {
+      partitions.add(binding.partitionKey);
+      partitions.add(computeSpacePartition(binding.scope.browserProfileId, null));
+    }
+    const list = [...partitions];
+    this.options.onShellPartitions?.(list);
+    return list;
   }
   private persist(): Promise<void> {
     this.persistQueue = this.persistQueue.then(async () => {
@@ -599,7 +612,7 @@ export class IndependentController {
       const binding: MainBinding = { schemaVersion: 1, scope: s, partitionKey: expected,
         backendProfileName: String(knownSpaces.backendProfileName || profile), workspacePath: knownSpaces.workspacePath ?? null,
         spaceName: String(knownSpaces.spaceName || 'Space'), bindingRevision: knownSpaces.bindingRevision };
-      this.bindings.set(scopeKey(s), binding); await this.persist(); recheck();
+      this.bindings.set(scopeKey(s), binding); await this.persist(); this.publishShellPartitions(); recheck();
       await this.localAi.releaseStoreInputs(event.sender, scopeKey(s));
       recheck();
       return knownSpaces;

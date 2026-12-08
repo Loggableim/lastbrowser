@@ -44,7 +44,7 @@ def test_browser_permission_required_control_from_read_only_reports_control_step
     browser_runtime.browser_permission_revoke(sid)
 
 
-def test_browser_permission_grant_persists_across_sessions_until_explicit_revoke():
+def test_browser_permission_grants_are_isolated_per_session():
     from web.api import browser_runtime
 
     sid_a = "permission-contract-global-session-a"
@@ -60,12 +60,10 @@ def test_browser_permission_grant_persists_across_sessions_until_explicit_revoke
         assert granted["source_session_id"] == sid_a
         assert token
 
-        mirrored = browser_runtime.browser_permission_status(sid_b)
-        assert mirrored["mode"] == "read"
-        assert mirrored["granted"] is True
-        assert mirrored["source_session_id"] == sid_a
-        assert browser_runtime.browser_permission_token(sid_b) == token
-        assert browser_runtime.browser_permission_token_valid(sid_b, token, "read") is True
+        isolated = browser_runtime.browser_permission_status(sid_b)
+        assert isolated["mode"] == "none"
+        assert isolated["granted"] is False
+        assert browser_runtime.browser_permission_token_valid(sid_b, token, "read") is False
 
         updated = browser_runtime.browser_permission_grant(sid_b, "control")
         assert updated["mode"] == "control"
@@ -73,20 +71,20 @@ def test_browser_permission_grant_persists_across_sessions_until_explicit_revoke
 
         after_update_a = browser_runtime.browser_permission_status(sid_a)
         after_update_b = browser_runtime.browser_permission_status(sid_b)
-        assert after_update_a["mode"] == "control"
-        assert after_update_a["source_session_id"] == sid_b
+        assert after_update_a["mode"] == "read"
+        assert after_update_a["source_session_id"] == sid_a
         assert after_update_b["mode"] == "control"
         assert after_update_b["source_session_id"] == sid_b
 
         browser_runtime.browser_permission_revoke(sid_b)
-        assert browser_runtime.browser_permission_status(sid_a)["mode"] == "none"
+        assert browser_runtime.browser_permission_status(sid_a)["mode"] == "read"
         assert browser_runtime.browser_permission_status(sid_b)["mode"] == "none"
     finally:
         browser_runtime.browser_permission_revoke(sid_a)
         browser_runtime.browser_permission_revoke(sid_b)
 
 
-def test_browser_idle_cleanup_keeps_global_permission_available_for_other_sessions():
+def test_browser_idle_cleanup_does_not_leak_other_session_grants():
     from web.api import browser_runtime
 
     sid_a = "permission-contract-idle-session-a"
@@ -99,16 +97,13 @@ def test_browser_idle_cleanup_keeps_global_permission_available_for_other_sessio
         token = browser_runtime.browser_permission_token(sid_a)
 
         assert granted["mode"] == "control"
-        assert browser_runtime.browser_permission_status(sid_b)["mode"] == "control"
+        assert browser_runtime.browser_permission_status(sid_b)["mode"] == "none"
 
         browser_runtime._forget_session_permission(sid_a)
 
         assert sid_a not in browser_runtime._PERMISSIONS
-        assert browser_runtime._GLOBAL_PERMISSION["mode"] == "control"
-        assert browser_runtime._GLOBAL_PERMISSION["token"] == token
-        assert browser_runtime.browser_permission_status(sid_b)["mode"] == "control"
-        assert browser_runtime.browser_permission_token(sid_b) == token
-        assert browser_runtime.browser_permission_token_valid(sid_b, token, "control") is True
+        assert browser_runtime.browser_permission_status(sid_b)["mode"] == "none"
+        assert browser_runtime.browser_permission_token_valid(sid_b, token, "control") is False
     finally:
         browser_runtime.browser_permission_revoke(sid_a)
         browser_runtime.browser_permission_revoke(sid_b)

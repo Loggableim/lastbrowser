@@ -63,6 +63,14 @@ def build_write_denied_prefixes(home: str) -> list[str]:
 
 def get_safe_write_root() -> Optional[str]:
     """Return the resolved SIDEKICK_WRITE_SAFE_ROOT path, or None if unset."""
+    try:
+        from runtime.run_authority import get_write_safe_root as _run_write_root
+
+        run_root = _run_write_root()
+        if run_root:
+            return run_root
+    except Exception:
+        pass
     root = os.getenv("SIDEKICK_WRITE_SAFE_ROOT")
     if not root:
         return None
@@ -70,6 +78,45 @@ def get_safe_write_root() -> Optional[str]:
         return os.path.realpath(os.path.expanduser(root))
     except Exception:
         return None
+
+
+def get_safe_file_root() -> Optional[str]:
+    """Return the resolved workspace confinement root for file tools.
+
+    Prefers ``SIDEKICK_FILE_SAFE_ROOT`` (read+write confinement). Falls back to
+    ``SIDEKICK_WRITE_SAFE_ROOT`` so existing write-only deployments keep working
+    and desktop/WebUI agent turns can set either/both.
+    """
+    try:
+        from runtime.run_authority import get_file_safe_root as _run_file_root
+
+        run_root = _run_file_root()
+        if run_root:
+            return run_root
+    except Exception:
+        pass
+    for key in ("SIDEKICK_FILE_SAFE_ROOT", "SIDEKICK_WRITE_SAFE_ROOT"):
+        root = os.getenv(key)
+        if not root:
+            continue
+        try:
+            return os.path.realpath(os.path.expanduser(root))
+        except Exception:
+            continue
+    return None
+
+
+def is_outside_safe_root(path: str, *, root: Optional[str] = None) -> bool:
+    """True when *path* resolves outside the active safe file root.
+
+    Fail closed: when no safe-root context is configured, every path is treated
+    as outside the workspace so agent file tools cannot read the whole FS.
+    """
+    safe_root = root if root is not None else get_safe_file_root()
+    if not safe_root:
+        return True
+    resolved = os.path.realpath(os.path.expanduser(str(path)))
+    return not (resolved == safe_root or resolved.startswith(safe_root + os.sep))
 
 
 def is_write_denied(path: str) -> bool:
@@ -83,16 +130,26 @@ def is_write_denied(path: str) -> bool:
         if resolved.startswith(prefix):
             return True
 
-    safe_root = get_safe_write_root()
-    if safe_root and not (resolved == safe_root or resolved.startswith(safe_root + os.sep)):
+    if is_outside_safe_root(resolved, root=get_safe_file_root() or get_safe_write_root()):
         return True
 
     return False
 
 
 def get_read_block_error(path: str) -> Optional[str]:
-    """Return an error message when a read targets internal Sidekick cache files."""
+    """Return an error message when a read targets internal or out-of-workspace files."""
     resolved = Path(path).expanduser().resolve()
+    if not get_safe_file_root():
+        return (
+            f"Access denied: {path} cannot be read because no workspace safe root "
+            "is configured (SIDEKICK_FILE_SAFE_ROOT / SIDEKICK_WRITE_SAFE_ROOT). "
+            "File tools fail closed without an active workspace."
+        )
+    if is_outside_safe_root(str(resolved)):
+        return (
+            f"Access denied: {path} is outside the active workspace. "
+            "File tools are confined to the selected workspace directory."
+        )
     sidekick_home = _sidekick_home_path().resolve()
     blocked_dirs = [
         sidekick_home / "skills" / ".hub" / "index-cache",

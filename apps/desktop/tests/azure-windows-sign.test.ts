@@ -1,5 +1,7 @@
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -106,8 +108,9 @@ describe.skipIf(process.platform !== 'win32')('Artifact Signing PowerShell verif
   ])('checks signing result %s from %s with timestamp %s', (status, subject, timestamp, code) => {
     const wrapper = `
       function Import-Module {
-        param($Name, $RequiredVersion)
-        if ($Name -ne 'TrustedSigning' -or $RequiredVersion -ne '0.5.3') { throw 'Incorrect signing module' }
+        param($Name)
+        if ($PSBoundParameters.ContainsKey('Name') -eq $false -and $args.Count -gt 0) { $Name = $args[0] }
+        if ($Name -ne $env:LASTBROWSER_TRUSTED_SIGNING_MODULE) { throw "Incorrect signing module path: $Name" }
       }
       function Invoke-TrustedSigning {
         param($Files, $FileDigest, $TimestampDigest)
@@ -126,11 +129,14 @@ describe.skipIf(process.platform !== 'win32')('Artifact Signing PowerShell verif
       }
       & $env:TEST_SIGNING_SCRIPT
     `;
+    const pinnedModule = path.join(os.tmpdir(), 'TrustedSigning-fixture.psd1');
+    writeFileSync(pinnedModule, '# fixture manifest for signing tests\n');
     const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', wrapper], {
       env: {
         ...process.env,
         ...configuredEnv,
         LASTBROWSER_SIGNING_TARGET: target.path,
+        LASTBROWSER_TRUSTED_SIGNING_MODULE: pinnedModule,
         TEST_SIGNING_SCRIPT: path.resolve(__dirname, '../scripts/azure-windows-sign.ps1'),
         TEST_SIGNATURE_STATUS: status,
         TEST_SIGNATURE_SUBJECT: subject,

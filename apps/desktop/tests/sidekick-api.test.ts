@@ -59,6 +59,8 @@ import {
   clearAccessAuthCookie,
   getAccessAuthCookie,
   setAccessAuthRequiredHandler,
+  setWebuiBridgeToken,
+  setWebuiSessionToken,
   getSkillContent,
   getSupermemoryStatus,
   getSupermemoryDocument,
@@ -537,6 +539,34 @@ describe('sidekick api client', () => {
     expect(calls[0].init?.method).toBe('POST');
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({ workspace: 'C:/work', scope_goals_to_workspace: true });
     expect(calls[1].url).toBe('http://127.0.0.1:8787/api/session?session_id=s2&messages=1&resolve_model=0');
+  });
+
+  it('creates a custom-assistant chat only with a resolved native scope', async () => {
+    const assistant = {
+      id: 'd6cbfbfc-b2af-47c5-ba10-6e4df38bbe39',
+      name: 'Editor',
+      instructions: 'Lead with the clearest revision.',
+    };
+    const spaceScope = {
+      browserProfileId: 'browser-a',
+      backendProfileId: 'e6cbfbfc-b2af-47c5-ba10-6e4df38bbe39',
+      spaceId: 'f6cbfbfc-b2af-47c5-ba10-6e4df38bbe39',
+    };
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchImpl = async (url: string | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return Response.json({ session: { session_id: 'assistantchat1' } });
+    };
+    expect(() => createSidekickSession('http://127.0.0.1:8787', { assistant }, fetchImpl)).toThrow(/Space/i);
+    expect(calls).toHaveLength(0);
+
+    await createSidekickSession('http://127.0.0.1:8787', {
+      profile: 'work', spaceScope, nativeBridgeNonce: 'native-fixture', assistant
+    }, fetchImpl);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('http://127.0.0.1:8787/api/session/new');
+    expect(new Headers(calls[0].init?.headers).get('x-lastbrowser-bridge-token')).toBe('native-fixture');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ profile: 'work', space_scope: spaceScope, assistant });
   });
 
   it('loads workspace tree entries and file previews for the native right panel', async () => {
@@ -1290,6 +1320,8 @@ describe('sidekick api client', () => {
   });
 
   it('uses one deadline across an authentication refresh and retry', async () => {
+    setWebuiSessionToken(null);
+    setWebuiBridgeToken('desktop-bridge');
     const signals: AbortSignal[] = [];
     let calls = 0;
     const fetchImpl = async (url: string | URL, init?: RequestInit): Promise<Response> => {
@@ -1299,8 +1331,12 @@ describe('sidekick api client', () => {
       if (parsed.pathname === '/api/session/export' && calls === 1) {
         return new Response('{}', { status: 401 });
       }
-      if (parsed.pathname === '/') {
-        return new Response('window.__SIDEKICK_SESSION_TOKEN__ = "fresh-token";', { status: 200 });
+      if (parsed.pathname === '/api/desktop/session-bootstrap') {
+        expect(new Headers(init?.headers).get('x-lastbrowser-bridge-token')).toBe('desktop-bridge');
+        return new Response(JSON.stringify({ session_token: 'fresh-token' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        });
       }
       return new Response('{"ok":true}', { status: 200 });
     };
@@ -1313,6 +1349,8 @@ describe('sidekick api client', () => {
     expect(signals).toHaveLength(3);
     expect(new Set(signals).size).toBe(1);
     expect(signals[0].aborted).toBe(false);
+    setWebuiBridgeToken(null);
+    setWebuiSessionToken(null);
   });
 });
 
@@ -1445,13 +1483,18 @@ describe('desktop access password bridge', () => {
 
   it('signals only a protected-route Authentication required response after the session-token retry', async () => {
     clearAccessAuthCookie();
+    setWebuiSessionToken(null);
+    setWebuiBridgeToken('desktop-bridge');
     let authRequiredSignals = 0;
     let settingsCalls = 0;
     setAccessAuthRequiredHandler(() => { authRequiredSignals += 1; });
     const fetchImpl = async (url: string | URL) => {
       const path = new URL(String(url)).pathname;
-      if (path === '/') {
-        return new Response('window.__SIDEKICK_SESSION_TOKEN__ = "fresh-token";', { status: 200 });
+      if (path === '/api/desktop/session-bootstrap') {
+        return new Response(JSON.stringify({ session_token: 'fresh-token' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        });
       }
       if (path === '/api/settings') {
         settingsCalls += 1;
@@ -1469,15 +1512,24 @@ describe('desktop access password bridge', () => {
 
     setAccessAuthRequiredHandler(null);
     clearAccessAuthCookie();
+    setWebuiBridgeToken(null);
+    setWebuiSessionToken(null);
   });
 
   it('does not treat unrelated provider authentication failures as an app-lock event', async () => {
     clearAccessAuthCookie();
+    setWebuiSessionToken(null);
+    setWebuiBridgeToken('desktop-bridge');
     let authRequiredSignals = 0;
     setAccessAuthRequiredHandler(() => { authRequiredSignals += 1; });
     const fetchImpl = async (url: string | URL) => {
       const path = new URL(String(url)).pathname;
-      if (path === '/') return new Response('window.__SIDEKICK_SESSION_TOKEN__ = "fresh-token";', { status: 200 });
+      if (path === '/api/desktop/session-bootstrap') {
+        return new Response(JSON.stringify({ session_token: 'fresh-token' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        });
+      }
       return new Response(JSON.stringify({ error: 'Invalid provider API key' }), {
         status: 401,
         headers: { 'content-type': 'application/json' }
@@ -1488,5 +1540,7 @@ describe('desktop access password bridge', () => {
     expect(authRequiredSignals).toBe(0);
     setAccessAuthRequiredHandler(null);
     clearAccessAuthCookie();
+    setWebuiBridgeToken(null);
+    setWebuiSessionToken(null);
   });
 });

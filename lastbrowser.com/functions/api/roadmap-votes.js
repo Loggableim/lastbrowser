@@ -14,6 +14,21 @@ async function key(secret) {
   return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 function hex(bytes) { return [...new Uint8Array(bytes)].map(v => v.toString(16).padStart(2, '0')).join(''); }
+function clientIp(request) {
+  const forwarded = (request.headers.get('cf-connecting-ip')
+    || request.headers.get('x-forwarded-for')?.split(',')[0]
+    || '').trim();
+  return forwarded || '0.0.0.0';
+}
+async function bumpIpLimit(db, ip, bucket, windowSec, max) {
+  const window = Math.floor(Date.now() / 1000 / windowSec) * windowSec;
+  const voterId = `ip:${bucket}:${ip}`;
+  const row = await db.prepare(`INSERT INTO roadmap_vote_limits (voter_id, window_start, attempts)
+    VALUES (?, ?, 1) ON CONFLICT(voter_id) DO UPDATE SET
+    attempts = CASE WHEN window_start = excluded.window_start THEN attempts + 1 ELSE 1 END,
+    window_start = excluded.window_start RETURNING attempts`).bind(voterId, window).first();
+  return row && row.attempts <= max;
+}
 async function voter(request, secret, now) {
   const token = (request.headers.get('cookie') || '').split(';').map(v => v.trim())
     .find(v => v.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
@@ -66,6 +81,9 @@ export async function onRequest({ request, env }) {
     if (request.method === 'POST') {
       if (body?.action !== 'session') return reply({ error: 'action' }, 400);
       if (identity) return reply({ session: true });
+      const ip = clientIp(request);
+      if (!(await bumpIpLimit(env.ROADMAP_DB, ip, 'mint', 3600, 5)))
+        return reply({ error: 'rate' }, 429);
       const id = hex(crypto.getRandomValues(new Uint8Array(16)));
       const payload = `${id}.${now + YEAR}`;
       const signature = hex(await crypto.subtle.sign('HMAC', await key(env.ROADMAP_VOTE_SECRET), encoder.encode(payload)));
@@ -73,6 +91,9 @@ export async function onRequest({ request, env }) {
         `${COOKIE}=${payload}.${signature}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${YEAR}`);
     }
     if (!identity) return reply({ error: 'session' }, 409);
+    const ip = clientIp(request);
+    if (!(await bumpIpLimit(env.ROADMAP_DB, ip, 'vote', 86400, 20)))
+      return reply({ error: 'rate' }, 429);
     if (!FEATURES.has(body?.featureId) || typeof body?.voted !== 'boolean') return reply({ error: 'feature' }, 400);
     const window = Math.floor(now / 60) * 60;
     const limit = await env.ROADMAP_DB.prepare(`INSERT INTO roadmap_vote_limits (voter_id, window_start, attempts)

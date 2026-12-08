@@ -104,7 +104,22 @@ export function updateTabTitle(tabs: BrowserTab[], tabId: string, title: string)
   return tabs.map((tab) => (tab.id === tabId ? renameTab(tab, title) : tab));
 }
 
+/**
+ * Only persist favicons that cannot trigger a shell-session re-fetch.
+ * Remote http(s) icons must be converted to data URLs inside the guest
+ * partition before reaching the shell (see resolveGuestFaviconDataUrl).
+ */
+export function isShellSafeFavicon(favicon: string | undefined | null): boolean {
+  if (!favicon || typeof favicon !== 'string') return false;
+  const value = favicon.trim();
+  if (!value) return false;
+  return value.startsWith('data:') || value.startsWith('blob:');
+}
+
 export function updateTabFavicon(tabs: BrowserTab[], tabId: string, favicon: string): BrowserTab[] {
+  if (!isShellSafeFavicon(favicon)) {
+    return tabs.map((tab) => (tab.id === tabId ? { ...tab, favicon: undefined } : tab));
+  }
   return tabs.map((tab) => (tab.id === tabId ? { ...tab, favicon } : tab));
 }
 

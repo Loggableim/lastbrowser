@@ -5,9 +5,9 @@ import { BrowserHistoryStorage } from './browser-history-storage.js';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, screen, shell, session, webContents, type MessageBoxOptions, type Session } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, safeStorage, screen, shell, session, webContents, type MessageBoxOptions, type Session } from 'electron';
 import { getChatCompletionNotification, shouldNotifyChatCompletion } from './chat-notifications.js';
-import { detachRequestKey, ensureDetachedPageReady, isGuestOwnedByRenderer, normalizeRestoredNavigationHistory, parseDetachTabPayload, PendingTabDetachRegistry, serializeNavigationHistory } from './window-tab-transfer.js';
+import { detachRequestKey, ensureDetachedPageReady, isGuestOwnedByRenderer, normalizeRestoredNavigationHistory, parseDetachTabPayload, prepareDetachedWebviewSource, PendingTabDetachRegistry, serializeNavigationHistory } from './window-tab-transfer.js';
 import { clearDeletedProfilePartitions } from './profile-partition-cleanup.js';
 import { registerBrowserDataCleanupIpc } from './browser-data-cleanup.js';
 import { createDownloadOriginTracker } from './download-origin.js';
@@ -185,6 +185,7 @@ import {
   writeMemory,
   ensureWebuiAuth,
   getWebuiSessionToken,
+  setWebuiBridgeToken,
   getFallbackModel,
   setFallbackModel
 } from './sidekick-api.js';
@@ -202,11 +203,18 @@ import { configureDrmWidevine, initializeCastlabsWidevine, type WidevineReadines
 import { appRendererUrl, installAppProtocolHandler, registerAppScheme } from './app-protocol.js';
 import { registerWindowControlIpc } from './window-controls.js';
 import { startPrimaryInstanceStartup } from './app-startup.js';
-import { hardenWebViewAttachment } from './webview-security.js';
+import { hardenWebViewAttachment, setMainOwnedShellPartitions } from './webview-security.js';
+import {
+  clearWebviewTabPartitions,
+  syncWebviewTabPartitions,
+  type WebviewTabPartitionEntry
+} from './webview-tab-partition-registry.js';
+import { computeSpacePartition } from './space-partition.js';
 import { IndependentController, independentIpcRequest } from './independent-controller.js';
 import { installSessionRequestPolicy } from './session-request-policy.js';
 import { independentApiRequest } from './sidekick-api.js';
-import { captureTrustedShellSender } from './ipc-sender.js';
+import { assertTrustedShellSender, captureTrustedShellSender } from './ipc-sender.js';
+import { CryptoCore, registerVaultIpc } from './crypto-core/index.js';
 import { requestScopedWebui } from './scoped-webui-request.js';
 import { isReservedAgentPartition } from './agent-execution-partition.js';
 import { capturePageDataUrl, normalizeCapturePageRect } from './capture-page.js';
@@ -219,7 +227,7 @@ import { createMainWindowOptions, installBrowserChrome } from './window-chrome.j
 import { appendWindowsFirstPaintSwitches, installWindowsFirstPaintNudge } from './windows-presentation.js';
 import { registerBrowserContextMenu } from './browser-context-menu.js';
 import { defaultSearchEngineId, searchEngineById } from './browser-search.js';
-import { registerBrowserShortcuts } from './shortcuts.js';
+import { registerBrowserNavigationCommands, registerBrowserShortcuts } from './shortcuts.js';
 import { openAuthConnectWindow, isStreamingLoginUrl, openExternalUrl } from './auth-window.js';
 import { synthesizeTabs, extractActiveWebview, type TabSynthesisOptions } from './tab-intelligence.js';
 import { configureProfileDirectory, defaultBrowserProfileDirectory } from './profile-directory.js';
@@ -228,6 +236,7 @@ import { resolveSpaceMigrationLayout } from './space-migration-layout.js';
 import { spaceMigrationPrerequisite } from './windows-space-runtime.js';
 import { encodeWindowsSpaceMigrationRequest } from './windows-space-migration-request.js';
 import { launchWindowsSpaceMigration } from './windows-space-migration-launch.js';
+import { protectedSpaceLinksSwitch, readProtectedSpaceLinks } from './protected-space-process.js';
 
 const protectedProfileStartup = configureProfileDirectory(app);
 
@@ -442,12 +451,13 @@ const extensionManager = new ExtensionManager(app.getPath('userData'), () => Arr
 import { extractUrlFromArgs } from './url-dispatch.js';
 export { extractUrlFromArgs };
 
-export function dispatchOpenUrl(targetUrl: string): void {
-  openUrlLifecycle.dispatchOpenUrl(targetUrl);
+export function dispatchOpenUrl(targetUrl: string, onDelivered?: () => void): void {
+  openUrlLifecycle.dispatchOpenUrl(targetUrl, onDelivered);
 }
 
 function createWindow(): BrowserWindow {
-  const window = new BrowserWindow(createMainWindowOptions(mainDir));
+  const window = new BrowserWindow(createMainWindowOptions(mainDir, screen.getPrimaryDisplay().workAreaSize));
+  registerBrowserNavigationCommands(window);
   installWindowsFirstPaintNudge(window);
   mainWindow = window;
 
@@ -474,15 +484,23 @@ function createWindow(): BrowserWindow {
   });
   window.webContents.on('render-process-gone', (_event, details) => {
     logRendererLifecycle('render-process-gone', { reason: details.reason, exitCode: details.exitCode });
+    openUrlLifecycle.onWindowNavigating(window);
   });
   window.webContents.on('unresponsive', () => logRendererLifecycle('unresponsive'));
   window.webContents.on('responsive', () => logRendererLifecycle('responsive'));
   window.once('ready-to-show', () => logRendererLifecycle('ready-to-show'));
 
-  window.webContents.on('did-start-loading', () => openUrlLifecycle.onWindowLoading(window));
-  window.webContents.on('did-finish-load', () => {
-    // Let preload, React, and the browser tab event subscription mount first.
-    setTimeout(() => openUrlLifecycle.onWindowReady(window), 350);
+  window.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) openUrlLifecycle.onWindowNavigating(window);
+  });
+  window.webContents.on('ipc-message', (event, channel) => {
+    if (channel !== 'lastbrowser:browser:openTabReady') return;
+    try {
+      assertTrustedShellSender(event, contents => contents === window.webContents);
+    } catch {
+      return;
+    }
+    openUrlLifecycle.onWindowReady(window);
   });
   window.on('closed', () => {
     if (mainWindow === window) mainWindow = null;
@@ -514,7 +532,7 @@ function createWindow(): BrowserWindow {
   });
 
   setupMinimizeToTray(window, () => {
-    if (isQuitting || process.platform === 'darwin' || !appTray?.tray || appTray.tray.isDestroyed()) return false;
+    if (protectedProfileStartup || isQuitting || process.platform === 'darwin' || !appTray?.tray || appTray.tray.isDestroyed()) return false;
     return true;
   });
 
@@ -545,6 +563,7 @@ type PasswordDestination = { profileId: string; epoch: number };
 let passwordDestinations = new WeakMap<Electron.WebContents, PasswordDestination>();
 let passwordHumanGuests = new WeakMap<Electron.WebContents, { guest: Electron.WebContents; targetSession: Electron.Session }>();
 const passwordVault = new PasswordVault(() => app.getPath('userData'));
+const cryptoCore = new CryptoCore(app.getPath('userData'), safeStorage);
 async function authorizePasswordAccess(): Promise<() => void> {
   const epoch = passwordAccessEpoch;
   const check = () => { if (passwordAccessEpoch !== epoch) throw new Error('Unlock LastBrowser before accessing passwords.'); };
@@ -855,6 +874,30 @@ function registerIpc(): void {
     if (!targets.includes(session.defaultSession)) targets.push(session.defaultSession);
     return targets;
   });
+  ipcMain.handle('lastbrowser:browser:syncWebviewTabPartitions', (event, payload: unknown) => {
+    const recheck = captureTrustedShellSender(event, isTrustedShell);
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false };
+    const request = payload as { entries?: unknown; knownSpacePaths?: unknown };
+    if (!Array.isArray(request.entries)) return { ok: false };
+    const entries: WebviewTabPartitionEntry[] = [];
+    for (const item of request.entries) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const row = item as Record<string, unknown>;
+      if (typeof row.tabId !== 'string' || typeof row.profileId !== 'string') continue;
+      entries.push({
+        tabId: row.tabId,
+        profileId: row.profileId,
+        spacePath: typeof row.spacePath === 'string' ? row.spacePath : null,
+        incognito: row.incognito === true
+      });
+    }
+    const knownSpacePaths = Array.isArray(request.knownSpacePaths)
+      ? request.knownSpacePaths.filter((value): value is string => typeof value === 'string' && value.length <= 2048)
+      : undefined;
+    syncWebviewTabPartitions(event.sender.id, entries, knownSpacePaths);
+    recheck();
+    return { ok: true };
+  });
   ipcMain.handle('lastbrowser:browser:clearDeletedProfileData', async (_event, payload: unknown) => {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       return { ok: false, cleared: 0, error: 'Invalid browser profile cleanup request.' };
@@ -896,19 +939,51 @@ function registerIpc(): void {
     return saved;
   });
   registerDefaultSidekickMigrationIpc(ipcMain, requireWebuiUrl);
+  registerVaultIpc(ipcMain, cryptoCore, {
+    assertTrusted: (event) => { captureTrustedShellSender(event, isTrustedShell)(); }
+  });
   ipcMain.handle('lastbrowser:sidekick:onboardingStatus', () => getOnboardingStatus(requireWebuiUrl()));
   ipcMain.handle('lastbrowser:sidekick:applyCloudSetup', async (event, request) => {
     const recheck = captureTrustedShellSender(event, isTrustedShell);
     if (!request || typeof request !== 'object' || Array.isArray(request)) throw new Error('Invalid setup request');
+    const apiKey = typeof request.apiKey === 'string' ? request.apiKey.trim() : '';
+    let vaultRef: string | undefined;
+    if (apiKey && typeof request.provider === 'string' && request.provider.trim()) {
+      try {
+        const sealed = await cryptoCore.sealProviderApiKey(request.provider, apiKey, {
+          baseUrl: typeof request.baseUrl === 'string' ? request.baseUrl.trim() || undefined : undefined
+        });
+        vaultRef = sealed.vaultRef;
+      } catch (error) {
+        throw new Error(
+          `Could not seal the provider key in the vault: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
+    if (apiKey && !vaultRef) {
+      throw new Error('Provider key must be sealed in the vault before setup can continue.');
+    }
     // Existing callers retain their route; the first-run activation explicitly binds its selected Space.
-    if (request.scopeSelection === undefined) return applyCloudSetup(requireWebuiUrl(), request);
+    if (request.scopeSelection === undefined) {
+      const result = await applyCloudSetup(requireWebuiUrl(), {
+        provider: String(request.provider || ''),
+        model: String(request.model || ''),
+        ...(apiKey ? { apiKey } : {}),
+        ...(vaultRef ? { vaultRef } : {}),
+        ...(typeof request.baseUrl === 'string' ? { baseUrl: request.baseUrl } : {}),
+        ...(request.confirmOverwrite === true ? { confirmOverwrite: true } : {})
+      });
+      recheck();
+      return result;
+    }
     const profile = await resolveSetupProfile(event, request.scopeSelection);
     recheck();
     if (typeof request.provider !== 'string' || !request.provider.trim() || typeof request.model !== 'string' || !request.model.trim())
       throw new Error('Select a provider and model before setup');
     const result = await requestWebui(requireWebuiUrl(), { method: 'POST', path: '/api/onboarding/setup', profile,
       body: { provider: request.provider, model: request.model,
-        ...(typeof request.apiKey === 'string' && request.apiKey.trim() ? { api_key: request.apiKey.trim() } : {}),
+        ...(apiKey ? { api_key: apiKey } : {}),
+        ...(vaultRef ? { vault_ref: vaultRef } : {}),
         ...(typeof request.baseUrl === 'string' && request.baseUrl.trim() ? { base_url: request.baseUrl.trim() } : {}),
         ...(request.confirmOverwrite === true ? { confirm_overwrite: true } : {}) } });
     recheck();
@@ -1388,6 +1463,7 @@ function registerIpc(): void {
           height
         });
         newWin = detachedWindow;
+        registerBrowserNavigationCommands(detachedWindow);
 
         secondaryWindows.add(detachedWindow);
         detachedWindowWebContents.add(detachedWindow.webContents.id);
@@ -1407,12 +1483,7 @@ function registerIpc(): void {
         });
         detachedWindow.webContents.on('will-attach-webview', (_event, _webPreferences, params) => {
           const transfer = detachedTabTransfers.get(contentsId);
-          if (transfer?.payload.navigationHistory && params.src === transfer.payload.tab.url) {
-            // Give the guest a valid attachment without committing its first
-            // navigation. did-attach-webview restores the snapshot before the
-            // transferred page creates its first history entry.
-            params.src = 'about:blank';
-          }
+          if (transfer) prepareDetachedWebviewSource(params, transfer.payload.tab.url, Boolean(transfer.payload.navigationHistory));
         });
         detachedWindow.webContents.on('did-attach-webview', (_event, guest) => {
           const transfer = detachedTabTransfers.get(contentsId);
@@ -1436,7 +1507,7 @@ function registerIpc(): void {
         });
 
         setupMinimizeToTray(detachedWindow, () => {
-          if (isQuitting || process.platform === 'darwin' || !appTray?.tray || appTray.tray.isDestroyed()) return false;
+          if (protectedProfileStartup || isQuitting || process.platform === 'darwin' || !appTray?.tray || appTray.tray.isDestroyed()) return false;
           return true;
         });
 
@@ -1633,7 +1704,7 @@ async function runAgentWorkspaceStream(
 ): Promise<void> {
   try {
     const endpoint = new URL(`/api/agents/workspace/stream/${encodeURIComponent(sessionId)}`, webuiUrl).toString();
-    await ensureWebuiAuth(webuiUrl);
+    await ensureWebuiAuth(webuiUrl, '', fetch, services?.getLayout().bridgeToken);
     const sessionToken = getWebuiSessionToken();
     const scopedHeaders = nativeChatReadHeaders({ profile });
     const cookie = [getAccessAuthCookie(), scopedHeaders.cookie].filter(Boolean).join('; ');
@@ -1716,8 +1787,10 @@ async function ensureSidecarAuth(): Promise<void> {
   try {
     const status = services?.getStatus();
     if (!status?.webuiUrl) return;
+    const bridgeToken = services?.getLayout().bridgeToken ?? null;
+    setWebuiBridgeToken(bridgeToken);
     const password = process.env.SIDEKICK_WEBUI_PASSWORD || process.env.HERMES_WEBUI_PASSWORD || '';
-    await ensureWebuiAuth(status.webuiUrl, password);
+    await ensureWebuiAuth(status.webuiUrl, password, fetch, bridgeToken);
   } catch {
     // Auth is optional — a failure must not block the shell.
   }
@@ -1740,6 +1813,9 @@ if (gotSingleInstanceLock && typeof app?.on === 'function') {
   app.on('second-instance', (_event, commandLine) => {
     openUrlLifecycle.handleSecondInstance(commandLine);
   });
+  if (protectedProfileStartup && app.commandLine.hasSwitch(protectedSpaceLinksSwitch)) {
+    app.once('will-quit', readProtectedSpaceLinks(dispatchOpenUrl));
+  }
 }
 
 // Auto-detect and register system Widevine CDM before app is ready (Ansatz 3)
@@ -1785,10 +1861,15 @@ startPrimaryInstanceStartup(gotSingleInstanceLock, registerAppScheme, () => app.
   });
   registerBrowserShortcuts({
     app,
-    getWindow: () => mainWindow
+    getWindow: (contents) => {
+      const source = contents as Electron.WebContents;
+      const owner = source.hostWebContents ?? source;
+      return isTrustedShell(owner) ? BrowserWindow.fromWebContents(owner) : null;
+    }
   });
   services = new SidecarServices(resolveServiceLayout(appResourcesDir(), undefined, process.env, process.platform, app.isPackaged));
   independentController = new IndependentController({
+    onShellPartitions: partitions => setMainOwnedShellPartitions(partitions),
     userDataDir: app.getPath('userData'),
     isShell: isTrustedShell,
     apiRequest: (operation, scope, payload, profile) => independentApiRequest(requireWebuiUrl(), operation,
@@ -1845,6 +1926,7 @@ startPrimaryInstanceStartup(gotSingleInstanceLock, registerAppScheme, () => app.
     getWindows: () => BrowserWindow.getAllWindows(),
     getServices: () => services,
     getLocale: () => currentLocale,
+    protectedSpace: protectedProfileStartup,
     resourcesDir: appResourcesDir(),
     onQuit: () => {
       isQuitting = true;
@@ -1929,14 +2011,21 @@ app.on('web-contents-created', (_event, contents) => {
   // policy intentionally leaves src/partition/plugins alone; the detached-tab
   // handler below may still set src to about:blank during history restoration.
   if (contents.getType() === 'window') {
+    contents.on('destroyed', () => {
+      clearWebviewTabPartitions(contents.id);
+    });
     contents.on('will-attach-webview', (attachEvent, webPreferences, params) => {
       if (isReservedAgentPartition(webPreferences.partition) || isReservedAgentPartition(params.partition)) {
         attachEvent.preventDefault(); return;
       }
-      hardenWebViewAttachment(
+      const allowed = hardenWebViewAttachment(
         webPreferences as unknown as Record<string, unknown>,
-        params as Record<string, unknown>
+        params as Record<string, unknown>,
+        { ownerWebContentsId: contents.id }
       );
+      if (!allowed) {
+        attachEvent.preventDefault();
+      }
     });
   }
 });

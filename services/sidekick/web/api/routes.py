@@ -1353,6 +1353,7 @@ from web.api.helpers import (
     _security_headers,
     _sanitize_error,
     redact_session_data,
+    redact_config_for_api,
     _redact_text,
     _accepts_gzip,
 )
@@ -1378,6 +1379,8 @@ from tools.mail_imap import get_space_config as _mail_get_space_config
 from tools.mail_imap import release_imap as _mail_release_imap
 from tools.mail_imap import suggest_mail_config as _mail_suggest_config
 from tools.mail_imap import validate_smtp as _mail_validate_smtp
+from tools.mail_imap import redact_mail_config_for_api as _redact_mail_config_for_api
+from tools.mail_imap import write_space_mail_config as _mail_write_space_config
 
 
 def _kanban_unknown_endpoint(handler, parsed, method: str) -> bool:
@@ -2518,6 +2521,7 @@ try:
         save_permanent_allowlist,
         is_approved,
         _pending,
+        _gateway_queues,
         _lock,
         _permanent_approved,
         resolve_gateway_approval,
@@ -2532,6 +2536,7 @@ try:
         interrupt_subagent,
     )
 except ImportError:
+    _gateway_queues = {}
     _submit_pending_raw = lambda *a, **k: None
     approve_session = lambda *a, **k: None
     approve_permanent = lambda *a, **k: None
@@ -4259,7 +4264,7 @@ def _handle_mail_config_get(handler, parsed) -> bool:
     try:
         space_slug = _workspace_slug_from_request(handler, parsed) or "default"
         config = _mail_get_space_config(space_slug, home=_routes_active_home()) or {"inboxes": []}
-        return j(handler, {"success": True, "config": config})
+        return j(handler, {"success": True, "config": _redact_mail_config_for_api(config)})
     except Exception as exc:
         logger.exception("mail_config_get failed")
         return j(handler, {"success": False, "error": str(exc), "config": {"inboxes": []}})
@@ -4275,12 +4280,7 @@ def _handle_mail_config_post(handler, parsed, body) -> bool:
         if not isinstance(config["inboxes"], list):
             return bad(handler, "Invalid config: 'inboxes' must be a list")
         sidekick_home = _routes_active_home()
-        mail_path = sidekick_home / "spaces" / space_slug / "mail.json"
-        mail_path.parent.mkdir(parents=True, exist_ok=True)
-        mail_path.write_text(
-            json.dumps(config, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        _mail_write_space_config(space_slug, config, home=sidekick_home)
         return j(handler, {"success": True})
     except Exception as exc:
         logger.exception("mail_config_post failed")
@@ -4365,7 +4365,7 @@ def _handle_mail_setup_post(handler, parsed, body) -> bool:
                 {
                     "success": False,
                     "error": f"Mail connection failed: {validation_error}",
-                    "config": config,
+                    "config": _redact_mail_config_for_api(config),
                 },
                 status=400,
             )
@@ -4381,15 +4381,12 @@ def _handle_mail_setup_post(handler, parsed, body) -> bool:
                 {
                     "success": False,
                     "error": f"Mail connection failed: {smtp_error}",
-                    "config": config,
+                    "config": _redact_mail_config_for_api(config),
                 },
                 status=400,
             )
 
-        mail_path.write_text(
-            json.dumps(config, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        mail_path = _mail_write_space_config(space_slug, config, home=sidekick_home)
 
         install_result = install_app(
             "imap-mail",
@@ -4415,11 +4412,13 @@ def _handle_mail_setup_post(handler, parsed, body) -> bool:
             activation_error = "Failed to activate Mail in the current space"
 
         payload = dict(result)
+        if isinstance(payload.get("config"), dict):
+            payload["config"] = _redact_mail_config_for_api(payload["config"])
         payload.update(
             {
                 "success": True,
                 "space_slug": space_slug,
-                "config": config,
+                "config": _redact_mail_config_for_api(config),
                 "mail_path": str(mail_path),
                 "space_active": bool(activate),
                 "activation_changed": activation_changed,
@@ -5729,7 +5728,7 @@ def handle_get(handler, parsed) -> bool:
                 config = ws.load_config()
                 if config.get("_space_config_malformed"):
                     return bad(handler, "Space config is malformed; refusing to use source", status=409)
-                return j(handler, {"config": config})
+                return j(handler, {"config": redact_config_for_api(config)})
         return bad(handler, "Space not found", status=404)
 
     # â”€â”€ Space Agents (GET) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -6924,12 +6923,25 @@ def _handle_post_parsed(handler, parsed, body, diag=None):
             mode = str(body.get("mode") or "control").strip().lower()
             enabled = body.get("enabled")
             action = str(body.get("action") or "").strip().lower()
-            if enabled is False or action == "revoke" or mode == "none":
-                permission = browser_permission_revoke(session_id)
-            elif action == "status":
+            if action == "status":
                 permission = browser_permission_status(session_id)
             else:
-                permission = browser_permission_grant(session_id, mode)
+                if not (handler.headers.get("Origin") or handler.headers.get("Referer")):
+                    return j(
+                        handler,
+                        {
+                            "ok": False,
+                            "code": "browser_permission_user_required",
+                            "error": "Browser permission grants must be initiated from the WebUI session.",
+                        },
+                        status=403,
+                    )
+                if enabled is False or action == "revoke" or mode == "none":
+                    permission = browser_permission_revoke(session_id)
+                else:
+                    if mode not in {"read", "control"}:
+                        return bad(handler, "permission mode must be read or control")
+                    permission = browser_permission_grant(session_id, mode)
             return j(handler, {"ok": True, "permission": permission})
         except Exception as exc:
             logger.exception("browser permission failed")
@@ -7144,7 +7156,7 @@ def _handle_post_parsed(handler, parsed, body, diag=None):
                 )
             except SpaceGovernanceError as exc:
                 return bad(handler, str(exc), status=409)
-        return j(handler, {"config": ws.load_config()})
+        return j(handler, {"config": redact_config_for_api(ws.load_config())})
 
     # â”€â”€ Space Agent API (POST) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if parsed.path == "/api/space/agents/list":
@@ -7217,14 +7229,23 @@ def _handle_post_parsed(handler, parsed, body, diag=None):
             return bad(handler, f"Failed to save worktree settings: {exc}", 500)
 
     if parsed.path == "/api/session/new":
+        nova_assistant = None
         try:
             workspace = str(resolve_trusted_workspace(body.get("workspace"))) if body.get("workspace") else None
             from runtime.independent.chat_binding import capture_chat_profile, require_native_scope_header
             from web.api.profiles import get_active_profile_name
             require_native_scope_header(handler, body.get("space_scope"))
-            captured_space_profile = capture_chat_profile(raw_scope=body.get("space_scope"), actor=str(get_active_profile_name() or "default"), workspace=workspace or "")
+            actor = str(get_active_profile_name() or "default")
+            captured_space_profile = capture_chat_profile(raw_scope=body.get("space_scope"), actor=actor, workspace=workspace or "")
             if captured_space_profile is not None:
                 workspace = captured_space_profile.workspace
+            if "assistant" in body:
+                from runtime.independent.nova_assistant import normalize_nova_assistant, require_assistant_scope
+
+                nova_assistant = normalize_nova_assistant(body["assistant"])
+                if body.get("agent"):
+                    raise ValueError("invalid_assistant_with_legacy_agent")
+                require_assistant_scope(captured_space_profile, actor)
         except (TypeError, ValueError) as e:
             return bad(handler, str(e))
         except PermissionError as e:
@@ -7284,6 +7305,7 @@ def _handle_post_parsed(handler, parsed, body, diag=None):
             title=body.get("title") or None,
             space_scope=captured_space_profile.scope.model_dump(mode="json", by_alias=True) if captured_space_profile is not None else None,
             space_profile_snapshot={"profileId": captured_space_profile.snapshot_id, "revision": captured_space_profile.snapshot_revision} if captured_space_profile is not None else None,
+            nova_assistant=nova_assistant,
         )
         if body.get("title"):
             s.title = str(body["title"]).strip()
@@ -7292,9 +7314,9 @@ def _handle_post_parsed(handler, parsed, body, diag=None):
             s.space_scope = captured_space_profile.scope.model_dump(mode="json", by_alias=True)
             s.space_profile_snapshot = {"profileId": captured_space_profile.snapshot_id, "revision": captured_space_profile.snapshot_revision}
             # The persona is chosen when the conversation starts and stays with it.
-            from runtime.independent.companion import start_conversation_companion
-            s.companion = start_conversation_companion(native_store, native_resolver, captured_space_profile.scope,
-                str(get_active_profile_name() or "default"))
+            if nova_assistant is None:
+                from runtime.independent.companion import start_conversation_companion
+                s.companion = start_conversation_companion(native_store, native_resolver, captured_space_profile.scope, actor)
             s.save()
         try:
             from web.api.state_sync import sync_session_start, sync_session_usage
@@ -7349,6 +7371,9 @@ def _handle_post_parsed(handler, parsed, body, diag=None):
                 personality=session.personality,
                 # A copy continues the same conversation, so it keeps its persona.
                 companion=copy.deepcopy(getattr(session, "companion", None)),
+                _nova_assistant=getattr(session, "_nova_assistant", None),
+                space_scope=getattr(session, "space_scope", None) if getattr(session, "_nova_assistant", None) else None,
+                space_profile_snapshot=getattr(session, "space_profile_snapshot", None) if getattr(session, "_nova_assistant", None) else None,
                 enabled_toolsets=getattr(session, "enabled_toolsets", None),
                 context_length=getattr(session, "context_length", None),
                 threshold_tokens=getattr(session, "threshold_tokens", None),
@@ -7999,6 +8024,9 @@ def _handle_post_parsed(handler, parsed, body, diag=None):
             session_source="fork",
             # A fork continues the same conversation, so it keeps its persona.
             companion=copy.deepcopy(getattr(source, "companion", None)),
+            _nova_assistant=getattr(source, "_nova_assistant", None),
+            space_scope=getattr(source, "space_scope", None) if getattr(source, "_nova_assistant", None) else None,
+            space_profile_snapshot=getattr(source, "space_profile_snapshot", None) if getattr(source, "_nova_assistant", None) else None,
             # Inherit workspace metadata so the fork appears in the same
             # workspace sidebar. Without workspace_slug, a forked session
             # is invisible when the sidebar filters by workspace (#465 fix).
@@ -10148,12 +10176,12 @@ def _handle_terminal_start(handler, body):
 
 def _handle_terminal_input(handler, body):
     try:
-        require(body, "session_id")
+        sid, _workspace = _terminal_session_and_workspace(body)
         data = str(body.get("data", ""))
         if len(data) > 8192:
             return bad(handler, "input too large", 413)
         from web.api.terminal import write_terminal
-        write_terminal(body["session_id"], data)
+        write_terminal(sid, data)
         return j(handler, {"ok": True})
     except KeyError as e:
         return bad(handler, str(e), 404)
@@ -10165,10 +10193,10 @@ def _handle_terminal_input(handler, body):
 
 def _handle_terminal_resize(handler, body):
     try:
-        require(body, "session_id")
+        sid, _workspace = _terminal_session_and_workspace(body)
         from web.api.terminal import resize_terminal
         resize_terminal(
-            body["session_id"],
+            sid,
             rows=int(body.get("rows") or 24),
             cols=int(body.get("cols") or 80),
         )
@@ -10183,9 +10211,9 @@ def _handle_terminal_resize(handler, body):
 
 def _handle_terminal_close(handler, body):
     try:
-        require(body, "session_id")
+        sid, _workspace = _terminal_session_and_workspace(body)
         from web.api.terminal import close_terminal
-        closed = close_terminal(body["session_id"])
+        closed = close_terminal(sid)
         return j(handler, {"ok": True, "closed": closed})
     except ValueError as e:
         return bad(handler, str(e), 400)
@@ -10669,20 +10697,18 @@ def _handle_file_read(handler, parsed):
         return bad(handler, _sanitize_error(e))
 
 
+def _approval_pending_locked(sid):
+    """Snapshot legacy and blocking approvals while holding the approval lock."""
+    legacy = _pending.get(sid)
+    entries = list(legacy) if isinstance(legacy, list) else ([legacy] if legacy else [])
+    entries.extend(entry.data for entry in _gateway_queues.get(sid, []) if not entry.event.is_set())
+    return (dict(entries[0]) if entries else None, len(entries))
+
+
 def _handle_approval_pending(handler, parsed):
     sid = parse_qs(parsed.query).get("session_id", [""])[0]
     with _lock:
-        queue = _pending.get(sid)
-        # Support both the new list format and a legacy single-dict value.
-        if isinstance(queue, list):
-            p = queue[0] if queue else None
-            total = len(queue)
-        elif queue:
-            p = queue
-            total = 1
-        else:
-            p = None
-            total = 0
+        p, total = _approval_pending_locked(sid)
     if p:
         return j(handler, {"pending": dict(p), "pending_count": total})
     return j(handler, {"pending": None, "pending_count": 0})
@@ -10696,15 +10722,8 @@ def _handle_approval_pending_all(handler, parsed):
     """
     result = {}
     with _lock:
-        for sid, queue in _pending.items():
-            if isinstance(queue, list):
-                p = queue[0] if queue else None
-                total = len(queue)
-            elif queue:
-                p = queue
-                total = 1
-            else:
-                continue
+        for sid in _pending.keys() | _gateway_queues.keys():
+            p, total = _approval_pending_locked(sid)
             if p:
                 result[sid] = {"pending": dict(p), "pending_count": total}
     return j(handler, {"sessions": result})
@@ -10733,13 +10752,7 @@ def _handle_approval_sse_stream(handler, parsed):
     with _lock:
         old_subs = list(_approval_sse_subscribers.get(sid) or [])
         _approval_sse_subscribers[sid] = [q]
-        q_list = _pending.get(sid)
-        if isinstance(q_list, list):
-            initial_pending = dict(q_list[0]) if q_list else None
-            initial_count = len(q_list)
-        elif q_list:
-            initial_pending = dict(q_list)
-            initial_count = 1
+        initial_pending, initial_count = _approval_pending_locked(sid)
     for old_q in old_subs:
         try:
             old_q.put_nowait(None)
@@ -11141,6 +11154,7 @@ def _handle_model_probe(handler, body):
         "openrouter": "https://openrouter.ai/api/v1/models",
         "openai": "https://api.openai.com/v1/models",
         "deepseek": "https://api.deepseek.com/v1/models",
+        "groq": "https://api.groq.com/openai/v1/models",
         "anthropic": "https://api.anthropic.com/v1/models",
     }
     endpoint = endpoints.get(provider)
@@ -11154,7 +11168,10 @@ def _handle_model_probe(handler, body):
         if provider == "anthropic":
             headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01", "Accept": "application/json"}
         request = urllib.request.Request(endpoint, headers=headers)
-        with urllib.request.urlopen(request, timeout=12) as response:
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *_args, **_kwargs):
+                return None
+        with urllib.request.build_opener(_NoRedirect()).open(request, timeout=12) as response:
             payload = json.loads(response.read(4 * 1024 * 1024))
         data = payload.get("data", []) if isinstance(payload, dict) else []
         models = []
@@ -11166,6 +11183,14 @@ def _handle_model_probe(handler, body):
                         models.append({"id": model_id, "label": str(item.get("name") or model_id).strip()})
         models.sort(key=lambda item: item["id"].lower())
         return j(handler, {"provider": provider, "models": models, "count": len(models)})
+    except urllib.error.HTTPError as exc:
+        if provider == "groq" and exc.code in (401, 429):
+            # Provider authentication is separate from the browser session.
+            # A transport-level 401 would trigger the browser lock handler.
+            code = "provider_key_invalid" if exc.code == 401 else "provider_rate_limited"
+            return j(handler, {"provider": provider, "error_code": code, "models": []})
+        logger.info("Transient model probe failed for %s (HTTP %s)", provider, exc.code)
+        return j(handler, {"error": "Could not load models. Check the key and try again.", "models": []}, status=502)
     except Exception as exc:
         # Avoid returning provider response bodies or request details that may
         # contain credential-shaped data.
@@ -11934,6 +11959,15 @@ def _handle_mcp_tool_call(handler, body):
             return bad(handler, f"MCP tool '{tool_name}' is not registered for server '{server_name}'")
         if entry.check_fn is not None and not entry.check_fn():
             return bad(handler, f"MCP tool '{tool_name}' is unavailable")
+        from tools.mcp_authorization import ensure_mcp_tool_authorized
+
+        denial = ensure_mcp_tool_authorized(tool_name, arguments)
+        if denial:
+            try:
+                payload = json.loads(denial)
+            except (TypeError, ValueError):
+                payload = {"error": denial}
+            return j(handler, {"ok": False, **payload}, status=403)
         result = registry.dispatch(tool_name, arguments)
         if isinstance(result, str):
             try:
@@ -12466,6 +12500,13 @@ def _start_chat_stream_for_session(
                     "error_code": "space_profile_changed", "_status": 409}
     except (StoreError, PermissionError, ValueError) as exc:
         return {"error": str(exc), "error_code": getattr(exc, "code", "scope_denied"), "_status": 409}
+    if getattr(s, "_nova_assistant", None) is not None:
+        from runtime.independent.nova_assistant import require_assistant_scope
+
+        try:
+            require_assistant_scope(captured_space_profile, str(get_active_profile_name() or "default"))
+        except (StoreError, PermissionError, ValueError) as exc:
+            return {"error": str(exc), "error_code": getattr(exc, "code", "assistants_disabled"), "_status": 403}
     # Prevent duplicate runs in the same session while a stream is still active.
     # This commonly happens after page refresh/reconnect races and can produce
     # duplicated clarify cards for what appears to be a single user request.
@@ -13922,6 +13963,7 @@ def _handle_chat_sync(handler, body):
 def _handle_chat_sync_admitted(handler, body, s, msg, workspace, captured_space_profile):
     from runtime.gateway.session_context import clear_session_vars, set_session_vars
 
+    _run_authority_token = None
     with _get_session_agent_lock(s.session_id):
         s.workspace = workspace
         from runtime.independent.chat_binding import mark_legacy_writer
@@ -13932,7 +13974,23 @@ def _handle_chat_sync_admitted(handler, body, s, msg, workspace, captured_space_
         )[:2]
         s.model = model
         s.model_provider = model_provider
-    from web.api.streaming import _ENV_LOCK
+    from runtime.run_authority import (
+        AUTHORITY_ENV_LOCK as _ENV_LOCK,
+        activate_from_mapping as _activate_run_authority,
+        deactivate as _deactivate_run_authority,
+    )
+    from web.api.streaming import _build_agent_thread_env
+
+    _workspace_root = str(Path(workspace).expanduser().resolve())
+    _profile_home = str(get_webui_home())
+    try:
+        from web.api.profiles import get_profile_home
+
+        _profile_home = str(get_profile_home(getattr(s, "profile", None)))
+    except Exception:
+        pass
+    _chat_thread_env = _build_agent_thread_env(None, str(workspace), s.session_id, _profile_home)
+    _run_authority_token = _activate_run_authority(_chat_thread_env)
 
     with _ENV_LOCK:
         old_cwd = os.environ.get("TERMINAL_CWD")
@@ -13944,6 +14002,10 @@ def _handle_chat_sync_admitted(handler, body, s, msg, workspace, captured_space_
         old_sidekick_exec_ask = os.environ.get("SIDEKICK_EXEC_ASK")
         old_sidekick_session_key = os.environ.get("SIDEKICK_SESSION_KEY")
         old_session_key = os.environ.get("SIDEKICK_SESSION_KEY")
+        old_write_safe_root = os.environ.get("SIDEKICK_WRITE_SAFE_ROOT")
+        old_file_safe_root = os.environ.get("SIDEKICK_FILE_SAFE_ROOT")
+        os.environ["SIDEKICK_WRITE_SAFE_ROOT"] = _workspace_root
+        os.environ["SIDEKICK_FILE_SAFE_ROOT"] = _workspace_root
         os.environ["SIDEKICK_PLATFORM"] = "webui"
         os.environ["SIDEKICK_SESSION_PLATFORM"] = "webui"
         os.environ["SIDEKICK_SESSION_PLATFORM"] = "webui"
@@ -13951,6 +14013,9 @@ def _handle_chat_sync_admitted(handler, body, s, msg, workspace, captured_space_
         os.environ["SIDEKICK_EXEC_ASK"] = "1"
         os.environ["SIDEKICK_SESSION_KEY"] = s.session_id
         os.environ["SIDEKICK_SESSION_KEY"] = s.session_id
+        for _key, _value in _chat_thread_env.items():
+            if _key.startswith("SIDEKICK_WEBUI_BROWSER_") and _value is not None:
+                os.environ[_key] = str(_value)
     _session_context_tokens = set_session_vars(platform="webui", session_key=s.session_id)
     try:
         from run_agent import AIAgent
@@ -14065,6 +14130,11 @@ def _handle_chat_sync_admitted(handler, body, s, msg, workspace, captured_space_
                 persist_user_message=msg,
             )
     finally:
+        if _run_authority_token is not None:
+            try:
+                _deactivate_run_authority(_run_authority_token)
+            except Exception:
+                pass
         clear_session_vars(_session_context_tokens)
         with _ENV_LOCK:
             if old_cwd is None:
@@ -14099,6 +14169,14 @@ def _handle_chat_sync_admitted(handler, body, s, msg, workspace, captured_space_
                 os.environ.pop("SIDEKICK_SESSION_KEY", None)
             else:
                 os.environ["SIDEKICK_SESSION_KEY"] = old_session_key
+            if old_write_safe_root is None:
+                os.environ.pop("SIDEKICK_WRITE_SAFE_ROOT", None)
+            else:
+                os.environ["SIDEKICK_WRITE_SAFE_ROOT"] = old_write_safe_root
+            if old_file_safe_root is None:
+                os.environ.pop("SIDEKICK_FILE_SAFE_ROOT", None)
+            else:
+                os.environ["SIDEKICK_FILE_SAFE_ROOT"] = old_file_safe_root
     with _get_session_agent_lock(s.session_id):
         _result_messages = result.get("messages") or _previous_context_messages
         _next_context_messages = _restore_reasoning_metadata(
@@ -14981,26 +15059,13 @@ def _handle_approval_respond(handler, body):
                     if entry.get("approval_id") == approval_id:
                         pending = queue.pop(i)
                         break
-                else:
-                    # approval_id not found -- fall back to oldest entry.
-                    pending = queue.pop(0) if queue else None
             else:
-                pending = queue.pop(0) if queue else None
+                pending = queue.pop(0) if queue and not queue[0].get("once_only") else None
             if not queue:
                 _pending.pop(sid, None)
-        elif queue:
+        elif queue and (queue.get("approval_id") == approval_id if approval_id else not queue.get("once_only")):
             # Legacy single-dict value.
             pending = _pending.pop(sid, None)
-        # Notify SSE subscribers of the new head (or empty state) so the UI
-        # surfaces any trailing approvals that were queued behind this one
-        # without waiting for the next submit_pending. Without this, a parallel
-        # tool-call scenario (#527) would leave the second approval invisible
-        # in the SSE path until the next event ever fired (the agent thread
-        # would be parked indefinitely from the user's perspective).
-        if isinstance(_pending.get(sid), list) and _pending[sid]:
-            _approval_sse_notify_locked(sid, _pending[sid][0], len(_pending[sid]))
-        else:
-            _approval_sse_notify_locked(sid, None, 0)
 
     if pending:
         keys = pending.get("pattern_keys") or [pending.get("pattern_key", "")]
@@ -15015,7 +15080,12 @@ def _handle_approval_respond(handler, body):
     # Unblock the agent thread waiting in the gateway approval queue.
     # This is the primary signal when streaming is active â€” the agent
     # thread is parked in entry.event.wait() and needs to be woken up.
-    resolve_gateway_approval(sid, choice, resolve_all=False)
+    resolved = resolve_gateway_approval(sid, choice, resolve_all=False, approval_id=approval_id or None, require_exact=True)
+    if pending is None and not resolved:
+        return j(handler, {"error": "Approval request is no longer pending"}, status=409)
+    with _lock:
+        head, count = _approval_pending_locked(sid)
+        _approval_sse_notify_locked(sid, head, count)
     return j(handler, {"ok": True, "choice": choice})
 
 

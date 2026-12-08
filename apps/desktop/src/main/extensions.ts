@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, cpSync } from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { createHash, createPublicKey, createVerify } from 'node:crypto';
 import { dialog, type BrowserWindow, type Session } from 'electron';
+import { isReservedAgentPartition } from './agent-execution-partition.js';
 
 export type ExtensionSource = 'store' | 'unpacked' | 'preset';
 
@@ -114,9 +116,177 @@ export function extractCwsId(input: string): string | null {
   return null;
 }
 
+const CRX3_SIGNED_DATA_PREFIX = Buffer.from('CRX3 SignedData\0', 'utf8');
+
+type Crx3Proof = { publicKey: Buffer; signature: Buffer };
+
+function readProtobufVarint(buffer: Buffer, offset: number): { value: number; next: number } | null {
+  let value = 0;
+  let shift = 0;
+  let cursor = offset;
+  while (cursor < buffer.length) {
+    const byte = buffer[cursor++];
+    value |= (byte & 0x7f) << shift;
+    if ((byte & 0x80) === 0) return { value, next: cursor };
+    shift += 7;
+    if (shift > 35) return null;
+  }
+  return null;
+}
+
+function walkProtobufBytesFields(buffer: Buffer, wantedField: number): Buffer[] {
+  const values: Buffer[] = [];
+  let offset = 0;
+  while (offset < buffer.length) {
+    const tag = readProtobufVarint(buffer, offset);
+    if (!tag) break;
+    const fieldNumber = tag.value >>> 3;
+    const wireType = tag.value & 0x07;
+    if (wireType === 2) {
+      const len = readProtobufVarint(buffer, tag.next);
+      if (!len || len.next + len.value > buffer.length) break;
+      const value = buffer.subarray(len.next, len.next + len.value);
+      if (fieldNumber === wantedField) values.push(Buffer.from(value));
+      offset = len.next + len.value;
+      continue;
+    }
+    if (wireType === 0) {
+      const skipped = readProtobufVarint(buffer, tag.next);
+      if (!skipped) break;
+      offset = skipped.next;
+      continue;
+    }
+    if (wireType === 5) {
+      offset = tag.next + 4;
+      continue;
+    }
+    if (wireType === 1) {
+      offset = tag.next + 8;
+      continue;
+    }
+    break;
+  }
+  return values;
+}
+
+function parseCrx3Proofs(header: Buffer): { proofs: Crx3Proof[]; signedHeaderData: Buffer | null } {
+  const proofs: Crx3Proof[] = [];
+  // field 2 = sha256_with_rsa (AsymmetricKeyProof messages)
+  for (const proofMsg of walkProtobufBytesFields(header, 2)) {
+    const keys = walkProtobufBytesFields(proofMsg, 1);
+    const sigs = walkProtobufBytesFields(proofMsg, 2);
+    if (keys[0] && sigs[0]) {
+      proofs.push({ publicKey: keys[0], signature: sigs[0] });
+    }
+  }
+  // field 10000 = signed_header_data
+  const signed = walkProtobufBytesFields(header, 10000)[0] || null;
+  return { proofs, signedHeaderData: signed };
+}
+
+export function extensionIdFromPublicKey(publicKey: Buffer): string {
+  const digest = createHash('sha256').update(publicKey).digest();
+  let id = '';
+  for (let i = 0; i < 16; i++) {
+    const byte = digest[i];
+    id += String.fromCharCode(97 + ((byte >> 4) & 0x0f));
+    id += String.fromCharCode(97 + (byte & 0x0f));
+  }
+  return id;
+}
+
+/**
+ * Verify a Chrome Web Store CRX3 package: magic/version, RSA proof,
+ * signature over signed header data, and public-key ↔ extension id binding.
+ * Stripped ZIP / CRX2 / unsigned CRX3 are refused for store installs.
+ */
+export function verifyCrx3ForCwsInstall(buffer: Buffer, expectedExtensionId: string): Buffer {
+  if (buffer.length < 16 || buffer.toString('utf8', 0, 4) !== 'Cr24') {
+    throw new Error(
+      'Chrome Web Store install refused: package is not a signed CRX container. ' +
+        'Stripped ZIP packages are not accepted as trusted store installs.'
+    );
+  }
+  const version = buffer.readUInt32LE(4);
+  if (version !== 3) {
+    throw new Error(
+      `Chrome Web Store install refused: CRX version ${version} is not verified. Only signed CRX3 packages are accepted.`
+    );
+  }
+  const headerSize = buffer.readUInt32LE(8);
+  const zipOffset = 12 + headerSize;
+  if (headerSize <= 0 || zipOffset >= buffer.length) {
+    throw new Error(`Corrupt CRX3 package: header size ${headerSize} exceeds buffer length ${buffer.length}`);
+  }
+  const header = buffer.subarray(12, zipOffset);
+  const zipBuffer = buffer.subarray(zipOffset);
+  const { proofs, signedHeaderData } = parseCrx3Proofs(header);
+  if (!proofs.length || !signedHeaderData) {
+    throw new Error(
+      'Chrome Web Store install refused: CRX3 signature/public key missing. ' +
+        'Unsigned or stripped packages cannot be trusted as store installs.'
+    );
+  }
+
+  const signedPayload = Buffer.concat([
+    CRX3_SIGNED_DATA_PREFIX,
+    (() => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32LE(signedHeaderData.length, 0);
+      return len;
+    })(),
+    signedHeaderData
+  ]);
+
+  let matchedId = false;
+  let verifiedSignature = false;
+  for (const proof of proofs) {
+    const derivedId = extensionIdFromPublicKey(proof.publicKey);
+    if (derivedId === expectedExtensionId.toLowerCase()) {
+      matchedId = true;
+    }
+    try {
+      const keyObject = createPublicKey({ key: proof.publicKey, format: 'der', type: 'spki' });
+      const verifier = createVerify('RSA-SHA256');
+      verifier.update(signedPayload);
+      verifier.end();
+      if (verifier.verify(keyObject, proof.signature)) {
+        verifiedSignature = true;
+      }
+    } catch {
+      // Try PKCS#1 RSA public key encoding as a fallback for older CRX builders.
+      try {
+        const keyObject = createPublicKey({ key: proof.publicKey, format: 'der', type: 'pkcs1' });
+        const verifier = createVerify('RSA-SHA256');
+        verifier.update(signedPayload);
+        verifier.end();
+        if (verifier.verify(keyObject, proof.signature)) {
+          verifiedSignature = true;
+        }
+      } catch {
+        // Continue trying remaining proofs.
+      }
+    }
+  }
+
+  if (!matchedId) {
+    throw new Error(
+      `Chrome Web Store install refused: CRX public key does not match extension id ${expectedExtensionId}.`
+    );
+  }
+  if (!verifiedSignature) {
+    throw new Error(
+      'Chrome Web Store install refused: CRX3 signature verification failed. ' +
+        'The package may be forged, truncated, or stripped of a valid publisher signature.'
+    );
+  }
+  return zipBuffer;
+}
+
 /**
  * Unpacks a CRX3 / CRX2 or standard ZIP buffer into a target directory.
  * Built with zero external dependencies using Node.js built-in `node:zlib` and `node:fs`.
+ * Prefer {@link verifyCrx3ForCwsInstall} for Chrome Web Store installs.
  */
 export function extractCrxOrZipBuffer(buffer: Buffer, outputDir: string): void {
   mkdirSync(outputDir, { recursive: true });
@@ -418,6 +588,12 @@ export class ExtensionManager {
   }
 
   public async attachToSession(session: Session, isIncognito = false): Promise<void> {
+    // Agent-execution partitions must stay extension-free so browsing add-ons
+    // cannot observe or mutate isolated agent sessions.
+    if (isAgentExecutionSession(session)) {
+      await this.unloadAllFromSession(session);
+      return;
+    }
     for (const record of this.records.values()) {
       if (!record.enabled) continue;
       if (isIncognito && !record.allowInIncognito) continue;
@@ -495,6 +671,9 @@ export class ExtensionManager {
     const arrayBuffer = await response.arrayBuffer();
     const crxBuffer = Buffer.from(arrayBuffer);
 
+    // Daybreak: refuse stripped ZIP / unverified CRX as a trusted store package.
+    const verifiedZip = verifyCrx3ForCwsInstall(crxBuffer, cwsId);
+
     const destDir = path.join(this.baseDir, cwsId);
     if (existsSync(destDir)) {
       // The Session cache is keyed by the app-facing extension ID. Clear it
@@ -505,7 +684,7 @@ export class ExtensionManager {
     }
     mkdirSync(destDir, { recursive: true });
 
-    extractCrxOrZipBuffer(crxBuffer, destDir);
+    extractZipArchive(verifiedZip, destDir);
 
     const meta = inspectExtensionDirectory(destDir);
     const preset = EXTENSION_PRESETS.find((p) => p.cwsId === cwsId);
@@ -611,6 +790,7 @@ export class ExtensionManager {
   ): Promise<void> {
     const sessions = this.getActiveSessions();
     for (const session of sessions) {
+      if (isAgentExecutionSession(session)) continue;
       const isIncognito = isInMemorySession(session);
       if (isIncognito && !record.allowInIncognito) continue;
       if (options.incognitoOnly && !isIncognito) continue;
@@ -645,6 +825,8 @@ export class ExtensionManager {
   }
 
   private async loadRecordIntoSession(session: Session, record: ExtensionRecord): Promise<void> {
+    if (isAgentExecutionSession(session)) return;
+
     let loadedIds = this.loadedExtensionIds.get(session);
     if (!loadedIds) {
       loadedIds = new Map<string, string>();
@@ -654,6 +836,20 @@ export class ExtensionManager {
 
     const loaded = await session.loadExtension(record.path, { allowFileAccess: true });
     loadedIds.set(record.id, loaded.id);
+  }
+
+  private async unloadAllFromSession(session: Session): Promise<void> {
+    try {
+      const loaded = typeof session.getAllExtensions === 'function' ? session.getAllExtensions() : [];
+      for (const extension of loaded) {
+        if (typeof session.removeExtension === 'function') {
+          session.removeExtension(extension.id);
+        }
+      }
+    } catch (err) {
+      console.warn('[extensions] Could not clear agent-execution session extensions:', err);
+    }
+    this.loadedExtensionIds.delete(session);
   }
 
   private loadRegistry(): void {
@@ -691,4 +887,15 @@ function isInMemorySession(session: Session): boolean {
   } catch {
     return false;
   }
+}
+
+/** True when Chromium storage for this session is a reserved agent-execution partition. */
+export function isAgentExecutionSession(session: Session): boolean {
+  const storagePath = String(session.storagePath || '');
+  if (/independent_agent_v1_[a-f0-9]{64}/i.test(storagePath)) return true;
+  // Some Electron builds encode the partition in the path with percent-encoding.
+  if (/persist%3aindependent_agent_v1_[a-f0-9]{64}/i.test(storagePath)) return true;
+  // Fall back to partition-style markers when callers pass a synthetic session stub.
+  const partition = String((session as Session & { partition?: string }).partition || '');
+  return isReservedAgentPartition(partition);
 }

@@ -118,6 +118,12 @@ _SANE_PATH = os.pathsep.join(_SANE_PATH_DIRS)
 
 
 def _webui_browser_context() -> tuple[str, str, str]:
+    try:
+        from runtime.run_authority import get_browser_context
+
+        return get_browser_context()
+    except Exception:
+        pass
     session_id = os.getenv("SIDEKICK_WEBUI_BROWSER_SESSION_ID", "").strip()
     base_url = os.getenv("SIDEKICK_WEBUI_BROWSER_BASE_URL", "").strip().rstrip("/")
     token = os.getenv("SIDEKICK_WEBUI_BROWSER_PERMISSION_TOKEN", "").strip()
@@ -236,8 +242,10 @@ def _webui_browser_error_text(data: Any, *, base_url: str, session_id: str) -> s
 def _webui_browser_post(action: str, payload: Optional[dict] = None, *, require_control: bool = True) -> Optional[str]:
     if not _webui_browser_enabled(require_control=require_control):
         return None
-    session_id, base_url, _unused_token = _webui_browser_context()
+    session_id, base_url, permission_token = _webui_browser_context()
     body = {"session_id": session_id, "action": action}
+    if permission_token:
+        body["permission_token"] = permission_token
     if payload:
         body.update(payload)
     try:
@@ -258,12 +266,14 @@ def _webui_browser_post(action: str, payload: Optional[dict] = None, *, require_
 def _webui_browser_action_post(payload: Optional[dict] = None, *, require_control: bool = True) -> Optional[str]:
     if not _webui_browser_enabled(require_control=require_control):
         return None
-    session_id, base_url, _unused_token = _webui_browser_context()
+    session_id, base_url, permission_token = _webui_browser_context()
     payload = dict(payload or {})
     body = {
         "session_id": session_id,
         "action": str(payload.get("action") or payload.get("name") or payload.get("type") or "action_v1"),
     }
+    if permission_token:
+        body["permission_token"] = permission_token
     body.update(payload)
     try:
         response = requests.post(

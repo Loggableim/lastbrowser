@@ -1049,36 +1049,21 @@ def validate_workspace_to_add(path: str) -> Path:
     return candidate
 
 def safe_resolve_ws(root: Path, requested: str) -> Path:
-    """Resolve a relative path inside a workspace root, raising ValueError on traversal.
+    """Resolve a relative path inside a workspace root (canonical containment).
 
-    Symlinks whose *unresolved* path is within the workspace root are allowed —
-    the user placed them there intentionally.  Only raw ``..`` traversal outside
-    the root is blocked.
+    Symlinks that resolve outside the workspace root are rejected even when the
+    unresolved path appears to stay inside the tree.
     """
-    import os
     reject_windows_device_path(requested)
-    unresolved = root / requested
-    resolved = unresolved.resolve()
-    # Fast path: resolved path is inside root (covers most cases)
+    root_resolved = root.resolve()
+    candidate = (root_resolved / requested).resolve()
     try:
-        resolved.relative_to(root.resolve())
-        return resolved
-    except ValueError:
-        pass
-    # Symlink path: normalize '..' (without following symlinks) and check
-    # os.path.normpath collapses '..' but does NOT follow symlinks.
-    norm = Path(os.path.normpath(str(unresolved)))
-    try:
-        norm.relative_to(root)
+        candidate.relative_to(root_resolved)
     except ValueError as exc:
         raise ValueError(f"Path traversal blocked: {requested}") from exc
-    # Symlink points outside workspace root — additionally block system directories.
-    # Even if the user placed the symlink intentionally, prevent reads from
-    # /etc, /proc, /sys, /dev and other blocked roots (LLM agents can call
-    # read_file_content via tool calls, not just human users).
-    if _is_blocked_system_path(resolved):
+    if _is_blocked_system_path(candidate):
         raise ValueError(f"Path traversal blocked (system dir): {requested}")
-    return resolved
+    return candidate
 
 
 def _safe_is_symlink(path: Path) -> bool:

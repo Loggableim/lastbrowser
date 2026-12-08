@@ -12,8 +12,7 @@ Design (mirrors ``runtime/google_oauth.py`` where possible):
 - OAuth authorization-code flow with a localhost redirect listener; the
   Antigravity client is a confidential client (client_secret embedded in the
   public IDE bundle, same non-confidential status as the gemini-cli secret).
-- No PKCE: the Antigravity IDE's flow (``generateAuthUrl`` with
-  ``access_type=offline`` + ``prompt=consent``) does not use it.
+- OAuth uses S256 PKCE (``code_verifier`` stored only in short-lived flow state).
 - Per-account credentials live in the ``antigravity`` slice of the Sidekick
   credential pool (``auth.json → credential_pool.antigravity``), keyed by the
   normalized account email — separate logins never overwrite each other.
@@ -30,6 +29,7 @@ style for the gemini-cli client below them in this file's sibling module.
 
 from __future__ import annotations
 
+import base64
 import http.server
 import hashlib
 import json
@@ -204,6 +204,15 @@ def _get_client_id() -> str:
 def _get_client_secret() -> str:
     env_val = (os.getenv(ENV_CLIENT_SECRET) or "").strip()
     return env_val or ANTIGRAVITY_CLIENT_SECRET
+
+
+def _pkce_verifier() -> str:
+    return secrets.token_urlsafe(64)[:96]
+
+
+def _pkce_challenge(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
 # =============================================================================
@@ -521,9 +530,10 @@ def exchange_code(
     *,
     client_id: Optional[str] = None,
     client_secret: Optional[str] = None,
+    code_verifier: Optional[str] = None,
     timeout: float = TOKEN_REQUEST_TIMEOUT_SECONDS,
 ) -> Dict[str, Any]:
-    """Exchange the authorization code for access + refresh tokens (no PKCE)."""
+    """Exchange the authorization code for access + refresh tokens."""
     data = {
         "grant_type": "authorization_code",
         "code": code,
@@ -531,6 +541,8 @@ def exchange_code(
         "client_secret": client_secret if client_secret is not None else _get_client_secret(),
         "redirect_uri": redirect_uri,
     }
+    if code_verifier:
+        data["code_verifier"] = code_verifier
     return _post_form(TOKEN_ENDPOINT, data, timeout)
 
 
@@ -858,6 +870,7 @@ def onboard_account(access_token: str, *, tier_id: str = "free-tier") -> str:
 @dataclass
 class _OAuthCallbackState:
     expected_state: str = ""
+    code_verifier: str = ""
     ready: threading.Event = field(default_factory=threading.Event)
     code: Optional[str] = None
     error: Optional[str] = None
@@ -972,11 +985,16 @@ def start_antigravity_oauth_flow(
     client_secret = _get_client_secret()
 
     state = secrets.token_urlsafe(16)
+    code_verifier = _pkce_verifier()
 
     server, port = _bind_callback_server(DEFAULT_REDIRECT_PORT)
     redirect_uri = f"http://{REDIRECT_HOST}:{port}{CALLBACK_PATH}"
 
-    callback_state = _OAuthCallbackState(expected_state=state, ready=threading.Event())
+    callback_state = _OAuthCallbackState(
+        expected_state=state,
+        code_verifier=code_verifier,
+        ready=threading.Event(),
+    )
     server.oauth_callback_state = callback_state
 
     params = {
@@ -987,6 +1005,8 @@ def start_antigravity_oauth_flow(
         "state": state,
         "access_type": "offline",
         "prompt": "select_account consent",
+        "code_challenge": _pkce_challenge(code_verifier),
+        "code_challenge_method": "S256",
     }
     auth_url = AUTH_ENDPOINT + "?" + urllib.parse.urlencode(params)
     if callable(on_auth_url):
@@ -1041,7 +1061,13 @@ def start_antigravity_oauth_flow(
     if cancel_event is not None and cancel_event.is_set():
         raise AntigravityOAuthError("Antigravity OAuth cancelled.", code="antigravity_oauth_cancelled")
 
-    token_resp = exchange_code(code, redirect_uri, client_id=client_id, client_secret=client_secret)
+    token_resp = exchange_code(
+        code,
+        redirect_uri,
+        client_id=client_id,
+        client_secret=client_secret,
+        code_verifier=callback_state.code_verifier,
+    )
     if cancel_event is not None and cancel_event.is_set():
         raise AntigravityOAuthError("Antigravity OAuth cancelled.", code="antigravity_oauth_cancelled")
 

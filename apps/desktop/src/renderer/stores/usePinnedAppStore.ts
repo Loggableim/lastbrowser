@@ -204,10 +204,20 @@ export function extractAppDomain(url?: string): string {
   }
 }
 
-export function getFaviconUrl(url?: string): string {
-  const domain = extractAppDomain(url);
-  if (!domain) return '';
-  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
+/**
+ * Prefer a local / same-partition favicon. Never fetch Google S2 (or other
+ * remote favicon CDNs) from the shell session — that would leak browsing
+ * intent across partitions (incognito / foreign Spaces).
+ *
+ * Callers should pass a data URL or tab-provided favicon when available.
+ */
+export function getFaviconUrl(url?: string, tabFavicon?: string): string {
+  if (tabFavicon && (tabFavicon.startsWith('data:') || tabFavicon.startsWith('blob:'))) {
+    return tabFavicon;
+  }
+  // Intentionally empty: no remote favicon oracle from the shell session.
+  void extractAppDomain(url);
+  return '';
 }
 
 function loadInitialPinnedApps(): PinnedApp[] {
@@ -217,17 +227,17 @@ function loadInitialPinnedApps(): PinnedApp[] {
       const rawV2 = window.localStorage.getItem(PINNED_APPS_STORAGE_KEY_V2);
       if (rawV2) {
         const parsed = JSON.parse(rawV2);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
       // Check v1 migration
       const rawV1 = window.localStorage.getItem(PINNED_APPS_STORAGE_KEY_V1);
       if (rawV1) {
         const parsed = JSON.parse(rawV1);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           const migrated: PinnedApp[] = parsed.map((app: any) => ({
             ...app,
             domain: app.domain || extractAppDomain(app.url),
-            faviconUrl: app.faviconUrl || (app.url ? getFaviconUrl(app.url) : undefined)
+            faviconUrl: app.faviconUrl || undefined
           }));
           window.localStorage.setItem(PINNED_APPS_STORAGE_KEY_V2, JSON.stringify(migrated));
           return migrated;
@@ -235,9 +245,9 @@ function loadInitialPinnedApps(): PinnedApp[] {
       }
     }
   } catch {
-    // Ignore and return defaults
+    // Ignore unusable storage and start with no pins.
   }
-  return DEFAULT_PINNED_APPS;
+  return [];
 }
 
 function savePinnedAppsToStorage(apps: PinnedApp[]): void {
@@ -290,7 +300,7 @@ export const usePinnedAppStore = create<PinnedAppState>((set, get) => ({
       bg: appData.bg || 'rgba(56, 189, 248, 0.15)',
       letter: appData.letter || (appData.name ? appData.name.charAt(0).toUpperCase() : undefined),
       iconName: appData.iconName || 'generic',
-      faviconUrl: appData.faviconUrl || (appData.url ? getFaviconUrl(appData.url) : undefined),
+      faviconUrl: appData.faviconUrl || getFaviconUrl(appData.url) || undefined,
       domain,
       spacePath: appData.spacePath
     };
@@ -309,7 +319,8 @@ export const usePinnedAppStore = create<PinnedAppState>((set, get) => ({
         merged.domain = extractAppDomain(updates.url);
       }
       if (updates.url && !updates.faviconUrl) {
-        merged.faviconUrl = getFaviconUrl(updates.url);
+        // Keep any existing local/data favicon; never invent a remote S2 URL.
+        merged.faviconUrl = app.faviconUrl || getFaviconUrl(updates.url) || undefined;
       }
       return merged;
     });
@@ -368,7 +379,7 @@ export const usePinnedAppStore = create<PinnedAppState>((set, get) => ({
       color: '#38bdf8',
       bg: 'rgba(56, 189, 248, 0.15)',
       domain,
-      faviconUrl: tab.favicon || getFaviconUrl(tab.url),
+      faviconUrl: getFaviconUrl(tab.url, tab.favicon) || undefined,
       letter: title.charAt(0).toUpperCase(),
       spacePath
     });

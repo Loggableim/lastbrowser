@@ -104,6 +104,36 @@ def handle_upload(handler):
 # Maximum total extracted bytes — guards against zip/tar bombs.
 # Set to 10x the upload limit; a legitimate archive rarely exceeds 3-4x.
 _MAX_EXTRACTED_BYTES = 10 * 20 * 1024 * 1024  # 200 MB
+_MAX_ARCHIVE_MEMBERS = 256
+_MAX_ARCHIVE_DEPTH = 16
+_MAX_ARCHIVE_PATH_BYTES = 64 * 1024
+_ARCHIVE_EXTRACT_DEADLINE_SEC = 30.0
+
+
+def _archive_member_path_stats(member_name: str) -> tuple[int, int]:
+    normalized = str(member_name or '').replace('\\', '/').strip('/')
+    if not normalized:
+        return 0, 0
+    parts = [part for part in normalized.split('/') if part and part != '.']
+    depth = len(parts)
+    path_bytes = len(normalized.encode('utf-8', errors='replace'))
+    return depth, path_bytes
+
+
+def _enforce_archive_member_limits(member_name: str, *, members_seen: int, path_bytes_total: int) -> int:
+    if members_seen >= _MAX_ARCHIVE_MEMBERS:
+        raise ValueError(
+            f'Archive has too many members (>{_MAX_ARCHIVE_MEMBERS})'
+        )
+    depth, path_bytes = _archive_member_path_stats(member_name)
+    if depth > _MAX_ARCHIVE_DEPTH:
+        raise ValueError(f'Archive path too deep (>{_MAX_ARCHIVE_DEPTH}): {member_name}')
+    next_total = path_bytes_total + path_bytes
+    if next_total > _MAX_ARCHIVE_PATH_BYTES:
+        raise ValueError(
+            f'Archive member path bytes exceed {_MAX_ARCHIVE_PATH_BYTES // 1024} KiB'
+        )
+    return next_total
 
 
 def extract_archive(file_bytes: bytes, filename: str, workspace: Path):
@@ -112,7 +142,7 @@ def extract_archive(file_bytes: bytes, filename: str, workspace: Path):
     Returns a dict with ``extracted`` (int), ``files`` (list[str]).
     Raises ValueError on zip-slip or unsupported format.
     """
-    import zipfile, tarfile, io, shutil
+    import zipfile, tarfile, io, shutil, time
 
     name = Path(filename).name
     stem = Path(filename).stem  # strip .zip / .tar.gz etc.
@@ -141,14 +171,25 @@ def extract_archive(file_bytes: bytes, filename: str, workspace: Path):
 
     extracted_files = []
     total_extracted = 0
+    members_seen = 0
+    path_bytes_total = 0
+    deadline = time.monotonic() + _ARCHIVE_EXTRACT_DEADLINE_SEC
 
     try:
         if _mode == 'zip':
             with zipfile.ZipFile(io.BytesIO(file_bytes)) as zf:
                 for member in zf.infolist():
+                    if time.monotonic() > deadline:
+                        raise ValueError('Archive extraction exceeded time limit')
                     # Skip directories
                     if member.is_dir():
                         continue
+                    members_seen += 1
+                    path_bytes_total = _enforce_archive_member_limits(
+                        member.filename,
+                        members_seen=members_seen,
+                        path_bytes_total=path_bytes_total,
+                    )
                     reject_windows_device_path(member.filename)
                     # Zip-slip protection
                     member_path = (dest_dir / member.filename).resolve()
@@ -181,8 +222,16 @@ def extract_archive(file_bytes: bytes, filename: str, workspace: Path):
         elif _mode == 'tar':
             with tarfile.open(fileobj=io.BytesIO(file_bytes)) as tf:
                 for member in tf.getmembers():
+                    if time.monotonic() > deadline:
+                        raise ValueError('Archive extraction exceeded time limit')
                     if not member.isfile():
                         continue
+                    members_seen += 1
+                    path_bytes_total = _enforce_archive_member_limits(
+                        member.name,
+                        members_seen=members_seen,
+                        path_bytes_total=path_bytes_total,
+                    )
                     reject_windows_device_path(member.name)
                     # Tar-slip protection
                     member_path = (dest_dir / member.name).resolve()

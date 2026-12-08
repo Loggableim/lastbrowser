@@ -722,17 +722,22 @@ function profileScopeHeaders(profile?: string): Record<string, string> {
  * Auth bridge for the bundled Sidekick WebUI.
  *
  * The live FastAPI WebUI gates every /api/* route behind an ephemeral session
- * token (`X-Sidekick-Session-Token`), generated fresh on each server start and
- * injected into the SPA HTML as `window.__SIDEKICK_SESSION_TOKEN__`. The
- * desktop shell is not the SPA, so it must fetch the token from the served
- * HTML once and send it on every API call — otherwise all native panels fail
- * with HTTP 401.
+ * token (`X-Sidekick-Session-Token`), generated fresh on each server start.
+ * The bearer is no longer embedded in SPA HTML; the desktop shell pairs via
+ * `/api/desktop/session-bootstrap` using `LASTBROWSER_BRIDGE_TOKEN`.
  */
 const SESSION_HEADER = 'X-Sidekick-Session-Token';
+const BRIDGE_HEADER = 'x-lastbrowser-bridge-token';
 let _sessionToken: string | null = null;
 let _authAttempted = false;
+let _bridgeToken: string | null = null;
 let _sidekickAuthCookie: string | null = null;
 let _accessAuthRequiredHandler: (() => void) | null = null;
+
+/** Remember the private bridge nonce used to bootstrap the WebUI session token. */
+export function setWebuiBridgeToken(token: string | null): void {
+  _bridgeToken = token && token.trim() ? token : null;
+}
 
 /** Install the main-process callback used to lock every browser window on a protected-route 401. */
 export function setAccessAuthRequiredHandler(handler: (() => void) | null): void {
@@ -781,37 +786,46 @@ function authHeader(): Record<string, string> {
 }
 
 /**
- * Fetch the ephemeral session token from the served SPA HTML.
- * Safe to call repeatedly — it only attempts once per process.
+ * Pair with the sidecar for an ephemeral session token.
+ * Safe to call repeatedly — it only attempts once per process until refresh.
  */
 export async function ensureWebuiAuth(
   webuiUrl: string,
   _password = '',
-  fetchImpl: FetchLike = fetch
+  fetchImpl: FetchLike = fetch,
+  bridgeToken?: string | null
 ): Promise<boolean> {
+  if (bridgeToken !== undefined) setWebuiBridgeToken(bridgeToken);
   if (_authAttempted) return _sessionToken !== null;
   _authAttempted = true;
   return refreshWebuiAuth(webuiUrl, fetchImpl);
 }
 
 /**
- * (Re)fetch the session token. Unlike `ensureWebuiAuth` this always tries,
- * which is what the 401 retry path needs after a sidecar restart.
+ * (Re)fetch the session token via the desktop bridge bootstrap endpoint.
+ * Unlike `ensureWebuiAuth` this always tries, which is what the 401 retry
+ * path needs after a sidecar restart.
  */
 export async function refreshWebuiAuth(
   webuiUrl: string,
   fetchImpl: FetchLike = fetch,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  bridgeToken?: string | null
 ): Promise<boolean> {
+  if (bridgeToken !== undefined) setWebuiBridgeToken(bridgeToken);
+  const token = _bridgeToken;
+  if (!token) return false;
   try {
-    const response = await fetchImpl(urlFor(webuiUrl, '/'), signal ? { signal } : undefined);
+    const response = await fetchImpl(urlFor(webuiUrl, '/api/desktop/session-bootstrap'), {
+      ...(signal ? { signal } : {}),
+      headers: { [BRIDGE_HEADER]: token }
+    });
     if (signal?.aborted) return false;
     if (!response.ok) return false;
-    const html = await response.text();
+    const payload = await response.json() as { session_token?: unknown };
     if (signal?.aborted) return false;
-    const match = html.match(/__SIDEKICK_SESSION_TOKEN__\s*=\s*["']([^"']+)["']/);
-    if (match?.[1]) {
-      _sessionToken = match[1];
+    if (typeof payload.session_token === 'string' && payload.session_token.trim()) {
+      _sessionToken = payload.session_token.trim();
       _authAttempted = true;
       return true;
     }

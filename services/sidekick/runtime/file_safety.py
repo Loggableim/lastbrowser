@@ -63,6 +63,14 @@ def build_write_denied_prefixes(home: str) -> list[str]:
 
 def get_safe_write_root() -> Optional[str]:
     """Return the resolved SIDEKICK_WRITE_SAFE_ROOT path, or None if unset."""
+    try:
+        from runtime.run_authority import get_write_safe_root as _run_write_root
+
+        run_root = _run_write_root()
+        if run_root:
+            return run_root
+    except Exception:
+        pass
     root = os.getenv("SIDEKICK_WRITE_SAFE_ROOT")
     if not root:
         return None
@@ -79,6 +87,14 @@ def get_safe_file_root() -> Optional[str]:
     ``SIDEKICK_WRITE_SAFE_ROOT`` so existing write-only deployments keep working
     and desktop/WebUI agent turns can set either/both.
     """
+    try:
+        from runtime.run_authority import get_file_safe_root as _run_file_root
+
+        run_root = _run_file_root()
+        if run_root:
+            return run_root
+    except Exception:
+        pass
     for key in ("SIDEKICK_FILE_SAFE_ROOT", "SIDEKICK_WRITE_SAFE_ROOT"):
         root = os.getenv(key)
         if not root:

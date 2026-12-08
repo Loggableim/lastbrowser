@@ -1,4 +1,9 @@
 import { isReservedAgentPartition } from './agent-execution-partition.js';
+import {
+  ownerHasWebviewTabBindings,
+  readWebviewTabIdFromAttachParams,
+  resolveBoundWebviewPartition
+} from './webview-tab-partition-registry.js';
 
 /** Persist partitions minted by Main for Space/profile isolation. */
 const SPACE_PARTITION_RE = /^persist:space_[a-z0-9_~.-]+$/i;
@@ -48,7 +53,8 @@ export function isAllowedShellWebViewPartition(partition: unknown): boolean {
  */
 export function hardenWebViewAttachment(
   webPreferences: Record<string, unknown>,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  context?: Readonly<{ ownerWebContentsId?: number }>
 ): boolean {
   // Electron documents that WebView preload scripts run with Node integration
   // enabled. Never accept a page-supplied preload in a remote browser guest.
@@ -67,7 +73,19 @@ export function hardenWebViewAttachment(
   // bypass the shell's attachment policy.
   webPreferences.webviewTag = false;
 
-  const partition = String(webPreferences.partition ?? params.partition ?? '');
+  const tabId = readWebviewTabIdFromAttachParams(params);
+  const ownerId = context?.ownerWebContentsId;
+  let partition = String(webPreferences.partition ?? params.partition ?? '');
+  if (tabId && ownerId !== undefined && ownerHasWebviewTabBindings(ownerId)) {
+    const bound = resolveBoundWebviewPartition(ownerId, tabId);
+    if (!bound) {
+      delete webPreferences.partition;
+      delete params.partition;
+      return false;
+    }
+    // Renderer-supplied partition strings are never trusted once Main bindings exist.
+    partition = bound;
+  }
   if (!isAllowedShellWebViewPartition(partition)) {
     delete webPreferences.partition;
     delete params.partition;

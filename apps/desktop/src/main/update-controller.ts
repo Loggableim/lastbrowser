@@ -82,6 +82,9 @@ export type UpdateControllerOptions = {
   allowPrerelease?: boolean;
   automaticUpdatesEnabled?: boolean;
   updateChannel?: UpdateChannelInput;
+  platform?: NodeJS.Platform;
+  /** Linux: reject install/download completion when this returns an error string. */
+  verifyDownloadedUpdate?: () => string | null;
   onStatusChange?: (status: LastbrowserUpdateStatus) => void;
   onUpdateDownloaded?: (fromVersion: string, targetVersion: string) => void;
 };
@@ -90,6 +93,8 @@ export function createUpdateController(options: UpdateControllerOptions): Update
   const { updater } = options;
   const offlineTestBuild = options.offlineTestBuild === true;
   const managedByStore = options.managedByStore === true;
+  const platform = options.platform ?? process.platform;
+  const verifyDownloadedUpdate = platform === 'linux' ? options.verifyDownloadedUpdate : undefined;
   const unsupportedReason = managedByStore
     ? 'Updates are managed by the Microsoft Store.'
     : options.unsupportedReason?.trim() || null;
@@ -147,6 +152,10 @@ export function createUpdateController(options: UpdateControllerOptions): Update
     updater.allowPrerelease = channel === 'beta';
   }
 
+  function rejectUnverifiedDownload(): string | null {
+    return verifyDownloadedUpdate?.() ?? null;
+  }
+
   function rejectChannelCandidate(version: unknown): boolean {
     if (isVersionAllowedInChannel(version, channel)) return false;
     downloadStarted = false;
@@ -169,7 +178,7 @@ export function createUpdateController(options: UpdateControllerOptions): Update
       message: 'Checking for Lastbrowser updates.'
     });
   });
-  updater.on('update-available', (info: UpdateInfoLike) => {
+    updater.on('update-available', (info: UpdateInfoLike) => {
     if (!enabled || status.state === 'downloaded' || status.state === 'downloading') return;
     if (rejectChannelCandidate(info.version)) return;
     updater.autoDownload = automaticUpdatesEnabled;
@@ -202,6 +211,17 @@ export function createUpdateController(options: UpdateControllerOptions): Update
   updater.on('update-downloaded', (info: UpdateInfoLike) => {
     if (!enabled) return;
     if (rejectChannelCandidate(info.version || status.availableVersion)) return;
+    const verificationError = rejectUnverifiedDownload();
+    if (verificationError) {
+      downloadStarted = false;
+      publish({
+        state: 'error',
+        percent: null,
+        message: verificationError,
+        installError: verificationError,
+      });
+      return;
+    }
     if (info.version) options.onUpdateDownloaded?.(options.currentVersion, info.version);
     publish({
       state: 'downloaded',
@@ -265,6 +285,16 @@ export function createUpdateController(options: UpdateControllerOptions): Update
       publish({ state: 'downloading', percent: 0, message: 'Downloading update.' });
       try {
         await updater.downloadUpdate();
+        const verificationError = rejectUnverifiedDownload();
+        if (verificationError) {
+          downloadStarted = false;
+          publish({
+            state: 'error',
+            percent: null,
+            message: verificationError,
+            installError: verificationError,
+          });
+        }
       } catch (error) {
         downloadStarted = false;
         publish({
@@ -284,6 +314,10 @@ export function createUpdateController(options: UpdateControllerOptions): Update
       // user interaction — verified: without this the installer sat on
       // "Installation von Lastbrowser" indefinitely.
       // `isForceRunAfter = true` relaunches the app when the install finishes.
+      const verificationError = rejectUnverifiedDownload();
+      if (verificationError) {
+        return publish({ message: verificationError, installError: verificationError });
+      }
       try {
         installing = true;
         publish({ installError: null });

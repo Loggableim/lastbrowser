@@ -96,7 +96,7 @@ def _security_headers(handler):
         "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://static.cloudflareinsights.com; "
         "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
         "img-src 'self' data: https: blob:; font-src 'self' data: https://cdn.jsdelivr.net https://fonts.gstatic.com; connect-src 'self' https://cdn.jsdelivr.net http://192.168.1.110:* ws://192.168.1.110:*; "
-        "base-uri 'self'; form-action 'self'; "
+        "base-uri 'self'; form-action 'self'; object-src 'none'; "
         "manifest-src 'self' https://*.cloudflareaccess.com"
     )
     handler.send_header(
@@ -280,6 +280,44 @@ def _redact_value(v, *, _enabled: bool | None = None):
     if isinstance(v, list):
         return [_redact_value(item, _enabled=_enabled) for item in v]
     return v
+
+
+_CONFIG_MASKED_PLACEHOLDER = "••••••"
+
+
+def _is_config_secret_key(key: str) -> bool:
+    normalized = str(key or "").strip().lower().replace("-", "_")
+    if not normalized:
+        return False
+    if normalized in {
+        "api_key", "api_secret", "client_secret", "private_key", "secret",
+        "password", "token", "smtp_pass", "imap_pass", "bot_token",
+        "refresh_token", "access_token", "public_key",
+    }:
+        return True
+    return any(
+        normalized.endswith(suffix)
+        for suffix in ("_api_key", "_key", "_token", "_secret", "_password")
+    )
+
+
+def redact_config_for_api(obj, *, placeholder: str = _CONFIG_MASKED_PLACEHOLDER):
+    """Redact nested provider/bot credentials for generic config API responses."""
+    if isinstance(obj, dict):
+        redacted = {}
+        for key, value in obj.items():
+            if isinstance(value, str) and value and _is_config_secret_key(key):
+                redacted[key] = placeholder
+                if key.lower() in {"password", "token", "api_key", "secret"}:
+                    flag = f"has_{key.lower()}"
+                    if flag not in redacted:
+                        redacted[flag] = True
+                continue
+            redacted[key] = redact_config_for_api(value, placeholder=placeholder)
+        return redacted
+    if isinstance(obj, list):
+        return [redact_config_for_api(item, placeholder=placeholder) for item in obj]
+    return obj
 
 
 def redact_session_data(session_dict: dict) -> dict:

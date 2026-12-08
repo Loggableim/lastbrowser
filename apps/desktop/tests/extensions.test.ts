@@ -10,9 +10,11 @@ import {
   extractCrxOrZipBuffer,
   extensionIdFromPublicKey,
   inspectExtensionDirectory,
+  isAgentExecutionSession,
   verifyCrx3ForCwsInstall,
   EXTENSION_PRESETS
 } from '../src/main/extensions.js';
+import { computeAgentExecutionPartition } from '../src/main/agent-execution-partition.js';
 
 /**
  * Creates a valid in-memory ZIP buffer with given files (stored / no compression).
@@ -354,6 +356,35 @@ describe('extensions engine', () => {
       expect(ids).toContain('bitwarden');
       expect(ids).toContain('clearurls');
       expect(ids).toContain('violentmonkey');
+    });
+
+    it('skips loading extensions into agent-execution partitions and clears any that are present', async () => {
+      const agentPartition = computeAgentExecutionPartition({
+        spaceId: 'space',
+        browserProfileId: 'browser',
+        backendProfileId: 'backend'
+      });
+      const agentSession = {
+        storagePath: path.join(tempDir, 'Partitions', agentPartition.replace(':', '_')),
+        partition: agentPartition,
+        loadExtension: vi.fn(async () => ({ id: 'should-not-load' })),
+        removeExtension: vi.fn(),
+        getAllExtensions: vi.fn(() => [{ id: 'stale-ext' }])
+      };
+      expect(isAgentExecutionSession(agentSession as any)).toBe(true);
+
+      const manager = new ExtensionManager(tempDir, () => [agentSession as any]);
+      const extDir = path.join(tempDir, 'agent-skip-ext');
+      mkdirSync(extDir, { recursive: true });
+      writeFileSync(
+        path.join(extDir, 'manifest.json'),
+        JSON.stringify({ name: 'Skip Me', version: '1.0.0', manifest_version: 3 })
+      );
+      await manager.init();
+      await manager.installFromDirectory(extDir);
+
+      expect(agentSession.loadExtension).not.toHaveBeenCalled();
+      expect(agentSession.removeExtension).toHaveBeenCalledWith('stale-ext');
     });
 
     it('installs unpacked local extensions, loads into sessions and saves registry', async () => {

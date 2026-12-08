@@ -40,3 +40,19 @@ except (ModuleNotFoundError, ImportError):
             return "~/" + str(home.relative_to(Path.home()))
         except ValueError:
             return str(home)
+
+
+def secure_write_text(path: Path, text: str) -> None:
+    """Write a credential-shaped file with owner-only directory and file perms."""
+    target = Path(path).expanduser()
+    parent = target.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    try:
+        parent.chmod(0o700)
+    except OSError:
+        pass
+    target.write_text(text, encoding="utf-8")
+    try:
+        target.chmod(0o600)
+    except OSError:
+        pass

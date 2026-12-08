@@ -242,9 +242,18 @@ def _get_workspace_accounts() -> dict:
     """
     mail_workspace = getattr(_REQUEST_WORKSPACE_LOCAL, "mail_workspace", None)
     if mail_workspace:
-        from web.api.mail_plugin import load
-        configured = load(mail_workspace, secrets=True)
-        return {key: (value["email"], value["password"]) for key, value in configured["accounts"].items()} if configured["enabled"] else {}
+        from web.api.mail_plugin import load, settings as mail_settings
+        configured = load(mail_workspace)
+        if not configured["enabled"]:
+            return {}
+        accounts = {}
+        for key in configured["accounts"]:
+            try:
+                selected = mail_settings(mail_workspace, key)
+                accounts[key] = (selected["email"], selected["password"])
+            except ValueError:
+                continue
+        return accounts
     try:
         # ── 1. Load global accounts from env (available everywhere) ──
         global_accounts = dict(ACCOUNTS) if ACCOUNTS else {}

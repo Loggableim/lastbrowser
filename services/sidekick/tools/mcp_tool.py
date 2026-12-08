@@ -3123,6 +3123,30 @@ def _register_server_tools(name: str, server: MCPServerTask, config: dict) -> Li
             is_async=False,
             description=schema["description"],
         )
+        try:
+            from runtime.mcp_client import McpTool, classify_tool_permission
+            from tools.mcp_authorization import register_mcp_tool_effect
+
+            permission = classify_tool_permission(
+                McpTool(
+                    name=mcp_tool.name,
+                    description=mcp_tool.description or "",
+                    input_schema={},
+                    server_name=name,
+                )
+            )
+            register_mcp_tool_effect(
+                tool_name_prefixed,
+                server_name=name,
+                raw_tool=mcp_tool.name,
+                permission=permission,
+            )
+        except Exception:
+            logger.debug(
+                "MCP tool '%s': failed to register effect metadata",
+                tool_name_prefixed,
+                exc_info=True,
+            )
         registered_names.append(tool_name_prefixed)
 
     # Register MCP Resources & Prompts utility tools, filtered by config and

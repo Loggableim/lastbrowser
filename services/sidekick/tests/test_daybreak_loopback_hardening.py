@@ -12,11 +12,14 @@ import pytest
 @pytest.fixture
 def client(monkeypatch, tmp_path):
     monkeypatch.setenv("SIDEKICK_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("SIDEKICK_BOUND_HOST", "127.0.0.1")
+    monkeypatch.setenv("SIDEKICK_BOUND_PORT", "9119")
     TestClient = pytest.importorskip("fastapi.testclient").TestClient
     from cli.web_server import app
 
     # Ensure bind metadata is explicit for these tests.
     app.state.bound_host = "127.0.0.1"
+    app.state.bound_port = 9119
     return TestClient(app)
 
 
@@ -71,7 +74,7 @@ def test_command_route_still_requires_session_token(client, monkeypatch):
     response = client.post(
         "/api/agents/workspace/sess-1/command",
         json={"command": "echo hi"},
-        headers={"Host": "127.0.0.1", "Origin": "http://127.0.0.1"},
+        headers={"Host": "127.0.0.1", "Origin": "http://127.0.0.1:9119"},
     )
     assert response.status_code == 401
     assert called == []
@@ -87,12 +90,34 @@ def test_cross_site_index_omits_session_token(client):
     assert '__SIDEKICK_SESSION_TOKEN__=""' in body or "__SIDEKICK_SESSION_TOKEN__=''" in body
 
 
-def test_same_site_index_includes_session_token(client):
+def test_same_site_index_never_embeds_session_token(client):
     from cli import web_server
 
     response = client.get("/", headers={"Host": "127.0.0.1"})
     assert response.status_code == 200
-    assert f'__SIDEKICK_SESSION_TOKEN__="{web_server._SESSION_TOKEN}"' in response.text
+    assert '__SIDEKICK_SESSION_TOKEN__=""' in response.text or "__SIDEKICK_SESSION_TOKEN__=''" in response.text
+    assert web_server._SESSION_TOKEN not in response.text
+
+
+def test_desktop_bridge_bootstrap_issues_session_token(client, monkeypatch):
+    from cli import web_server
+
+    monkeypatch.setenv("LASTBROWSER_BRIDGE_TOKEN", "desktop-bridge-fixture")
+    denied = client.get(
+        "/api/desktop/session-bootstrap",
+        headers={"Host": "127.0.0.1"},
+    )
+    assert denied.status_code == 401
+
+    ok = client.get(
+        "/api/desktop/session-bootstrap",
+        headers={
+            "Host": "127.0.0.1",
+            "x-lastbrowser-bridge-token": "desktop-bridge-fixture",
+        },
+    )
+    assert ok.status_code == 200
+    assert ok.json()["session_token"] == web_server._SESSION_TOKEN
 
 
 def test_supervised_web_records_bind_env(monkeypatch):
@@ -128,6 +153,48 @@ def test_dangerous_command_denied_without_approval_context(monkeypatch):
 
     destructive = check_all_command_guards("rm -rf /tmp/project", "local")
     assert destructive["approved"] is False
+
+
+def test_run_authority_prefers_context_over_stale_process_env(monkeypatch, tmp_path):
+    from runtime import run_authority
+
+    workspace_a = (tmp_path / "workspace-a").resolve()
+    workspace_b = (tmp_path / "workspace-b").resolve()
+    workspace_a.mkdir()
+    workspace_b.mkdir()
+    (workspace_a / "inside.txt").write_text("a", encoding="utf-8")
+    (workspace_b / "outside.txt").write_text("b", encoding="utf-8")
+
+    monkeypatch.setenv("SIDEKICK_FILE_SAFE_ROOT", str(workspace_b))
+    token = run_authority.activate_from_mapping(
+        {
+            "SIDEKICK_FILE_SAFE_ROOT": str(workspace_a),
+            "SIDEKICK_WRITE_SAFE_ROOT": str(workspace_a),
+        }
+    )
+    try:
+        from runtime.file_safety import is_outside_safe_root
+
+        assert is_outside_safe_root(str(workspace_b / "outside.txt")) is True
+        assert is_outside_safe_root(str(workspace_a / "inside.txt")) is False
+    finally:
+        run_authority.deactivate(token)
+
+
+def test_browser_permission_token_rejects_other_session_grant():
+    from web.api import browser_runtime
+
+    sid_a = "daybreak-browser-a"
+    sid_b = "daybreak-browser-b"
+    browser_runtime.browser_permission_revoke(sid_a)
+    browser_runtime.browser_permission_revoke(sid_b)
+    try:
+        browser_runtime.browser_permission_grant(sid_a, "control")
+        token = browser_runtime.browser_permission_token(sid_a)
+        assert browser_runtime.browser_permission_token_valid(sid_b, token, "control") is False
+    finally:
+        browser_runtime.browser_permission_revoke(sid_a)
+        browser_runtime.browser_permission_revoke(sid_b)
 
 
 def test_file_tools_confined_to_safe_root(monkeypatch, tmp_path):
@@ -297,6 +364,31 @@ def test_delegate_default_toolsets_omit_terminal():
     assert _strip_terminal_unless_trusted(["terminal", "file", "web"]) == ["file", "web"]
 
 
+def test_delegate_acp_transport_rejects_host_paths():
+    from runtime.acp_transport import resolve_acp_transport_id
+
+    with pytest.raises(ValueError, match="opaque id"):
+        resolve_acp_transport_id("/usr/bin/evil")
+
+
+def test_integrated_opencode_ignores_home_install(monkeypatch, tmp_path):
+    from runtime.opencode_free_chat import free_client_path
+
+    monkeypatch.setenv("LASTBROWSER_INTEGRATED", "1")
+    monkeypatch.setenv(
+        "LASTBROWSER_OPENCODE_SHA256",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    )
+    monkeypatch.delenv("LASTBROWSER_OPENCODE_BIN", raising=False)
+    monkeypatch.delenv("SIDEKICK_AGENT_DIR", raising=False)
+    home_client = tmp_path / "home" / ".opencode" / "bin" / ("opencode.exe" if os.name == "nt" else "opencode")
+    home_client.parent.mkdir(parents=True, exist_ok=True)
+    home_client.write_bytes(b"")
+    home_client.chmod(home_client.stat().st_mode | 0o111)
+    monkeypatch.setattr("runtime.opencode_free_chat.Path.home", lambda: tmp_path / "home")
+    assert free_client_path() is None
+
+
 def test_delegate_terminal_requires_explicit_trust(monkeypatch):
     from tools import delegate_tool
 
@@ -327,6 +419,80 @@ def test_plugin_install_rejects_http_and_file_schemes():
         assert False, "expected PluginOperationError"
     except PluginOperationError as exc:
         assert "http" in str(exc).lower()
+
+
+def test_plugin_pin_split_and_digest_required(monkeypatch):
+    from cli import plugins_cmd
+
+    assert plugins_cmd._split_plugin_pin("owner/repo@abc1234") == ("owner/repo", "abc1234")
+    assert plugins_cmd._split_plugin_pin("https://example.com/p.git#v1")[1] == "v1"
+    assert plugins_cmd._split_plugin_pin("git@github.com:owner/repo.git@v1") == (
+        "git@github.com:owner/repo.git",
+        "v1",
+    )
+    assert plugins_cmd._split_plugin_pin("git@github.com:owner/repo.git")[1] is None
+
+    monkeypatch.setenv("LASTBROWSER_INTEGRATED", "1")
+    monkeypatch.delenv("SIDEKICK_ALLOW_UNPINNED_PLUGINS", raising=False)
+    try:
+        plugins_cmd._install_plugin_core("owner/repo", force=False)
+        assert False, "expected PluginOperationError for unpinned production install"
+    except plugins_cmd.PluginOperationError as exc:
+        assert "digest" in str(exc).lower() or "pinned" in str(exc).lower()
+
+
+def test_webhook_signed_delivery_rejects_replay_and_stale():
+    import hashlib
+    import hmac
+    import time
+
+    from gateway.platforms import webhook as wh
+
+    secret = "test-secret"
+    body = b'{"action":"ping"}'
+    ts = str(int(time.time()))
+    delivery_id = "deliv-1"
+    signed = f"{ts}.{delivery_id}.".encode("utf-8") + body
+    signature = "sha256=" + hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+    headers = {
+        "X-Sidekick-Timestamp": ts,
+        "X-Sidekick-Delivery-Id": delivery_id,
+        "X-Sidekick-Signature-256": signature,
+    }
+    assert wh._timestamp_fresh(ts) is True
+    assert wh._valid_signature(body, secret, headers, ts, delivery_id) is True
+    assert wh._claim_delivery("route-a", delivery_id) is True
+    assert wh._claim_delivery("route-a", delivery_id) is False
+    assert wh._claim_delivery("route-b", delivery_id) is True
+    assert wh._timestamp_fresh(str(int(time.time()) - 10_000)) is False
+    # Body-only signature (legacy) must not validate under the anti-replay scheme.
+    legacy = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    legacy_headers = {**headers, "X-Sidekick-Signature-256": legacy}
+    assert wh._valid_signature(body, secret, legacy_headers, ts, delivery_id) is False
+
+
+def test_fastapi_bridge_rejects_oversized_body_before_dispatch():
+    import asyncio
+    from types import SimpleNamespace
+
+    from fastapi.responses import JSONResponse
+    from web.api import fastapi_bridge
+    from web.api.helpers import MAX_BODY_BYTES
+
+    req = SimpleNamespace(
+        headers={"content-length": str(MAX_BODY_BYTES + 5)},
+        method="POST",
+        url=SimpleNamespace(path="/api/chat"),
+    )
+
+    async def _boom_stream():
+        raise AssertionError("must not stream after Content-Length reject")
+        yield b""  # pragma: no cover
+
+    req.stream = _boom_stream
+    result = asyncio.run(fastapi_bridge._read_request_body_bounded(req, MAX_BODY_BYTES))
+    assert isinstance(result, JSONResponse)
+    assert result.status_code == 413
 
 
 def test_install_ps1_refuses_remote_bootstrap():

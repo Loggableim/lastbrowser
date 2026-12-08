@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import atexit
+import hashlib
 import json
 import os
 import queue
@@ -91,26 +92,57 @@ def free_chat_error_payload(error: Exception, session_id: str) -> dict:
     return {"error": str(error)[:500], "session_id": session_id}
 
 
+def _sha256_file(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _verified_opencode_client(path: str) -> bool:
+    """Refuse attacker-controlled installs unless digest matches a pinned value."""
+    expected = os.environ.get("LASTBROWSER_OPENCODE_SHA256", "").strip().lower()
+    integrated = os.environ.get("LASTBROWSER_INTEGRATED") == "1"
+    if not expected:
+        if integrated:
+            return False
+        return True
+    if not expected.isalnum() or len(expected) != 64:
+        return False
+    try:
+        return _sha256_file(path) == expected
+    except OSError:
+        return False
+
+
 def free_client_path() -> str | None:
     """Return the official client binary, or None when it is not installed."""
     executable = "opencode.exe" if os.name == "nt" else "opencode"
+    integrated = os.environ.get("LASTBROWSER_INTEGRATED") == "1"
     candidates = [
         os.environ.get("LASTBROWSER_OPENCODE_BIN", ""),
         str(Path(os.environ.get("SIDEKICK_AGENT_DIR", "")) / "vendor" / "opencode" / executable),
         str(Path(__file__).resolve().parents[1] / "vendor" / "opencode" / executable),
-        str(Path.home() / ".opencode" / "bin" / executable),
     ]
-    if os.name == "nt" and os.environ.get("APPDATA"):
-        npm = Path(os.environ["APPDATA"]) / "npm"
+    if not integrated:
         candidates.extend([
-            str(npm / "node_modules" / "opencode-ai" / "bin" / executable),
-            str(npm / executable),
+            str(Path.home() / ".opencode" / "bin" / executable),
         ])
-    candidates.append(shutil.which(executable) or "")
+        if os.name == "nt" and os.environ.get("APPDATA"):
+            npm = Path(os.environ["APPDATA"]) / "npm"
+            candidates.extend([
+                str(npm / "node_modules" / "opencode-ai" / "bin" / executable),
+                str(npm / executable),
+            ])
+        candidates.append(shutil.which(executable) or "")
     for candidate in candidates:
         path = str(candidate or "").strip()
-        if path and os.path.isfile(path) and os.access(path, os.X_OK):
-            return path
+        if not path or not os.path.isfile(path) or not os.access(path, os.X_OK):
+            continue
+        if not _verified_opencode_client(path):
+            continue
+        return path
     return None
 
 

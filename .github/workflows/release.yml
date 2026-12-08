@@ -112,13 +112,20 @@ jobs:
       - name: Verify Microsoft Store release readiness
         run: npm run verify:store
 
-      - name: Generate hash-pinned Windows Python requirements
-        run: npm --workspace apps/desktop run prepare:python -- --generate-hashes
+      # Reviewed hashes live in-tree. Release must never regenerate the trust
+      # manifest from live network downloads (Daybreak H8). Drift fails the job.
+      - name: Verify committed Windows Python hash lock (no regeneration)
+        shell: pwsh
+        run: |
+          $hashLock = "apps/desktop/scripts/requirements-runtime.hashes.txt"
+          $before = Get-FileHash -Algorithm SHA256 -LiteralPath $hashLock
+          npm --workspace apps/desktop run prepare:python -- --download-wheels
+          $after = Get-FileHash -Algorithm SHA256 -LiteralPath $hashLock
+          if ($before.Hash -ne $after.Hash) {
+            throw "requirements-runtime.hashes.txt changed during release; refuse to sign. Update hashes in a reviewed PR with --generate-hashes, never in the signing job."
+          }
 
-      - name: Provision pinned Windows Python wheels
-        run: npm --workspace apps/desktop run prepare:python -- --download-wheels
-
-      - name: Prepare Python runtime
+      - name: Prepare Python runtime (offline from verified wheelhouse)
         run: npm --workspace apps/desktop run prepare:python
 
       - name: Provision pinned Windows protected Space dependencies

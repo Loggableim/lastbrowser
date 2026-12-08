@@ -1273,9 +1273,21 @@ _REVEAL_WINDOW_SECONDS = 30
 # locally; binding to 0.0.0.0 with allow_origins=["*"] would let any website
 # read/modify config and secrets.
 
+def _cors_allow_origin_regex() -> str:
+    """Pin CORS to loopback; prefer the exact bound port when known (Daybreak H6)."""
+    port = _env_bound_port()
+    if port is None:
+        port = getattr(app.state, "bound_port", None)
+    if isinstance(port, int) and 0 < port < 65536:
+        return rf"^https?://(localhost|127\.0\.0\.1):{port}$"
+    # Before bind metadata exists, still require an explicit loopback port —
+    # never accept arbitrary attacker-chosen ports on a shared loopback.
+    return r"^https?://(localhost|127\.0\.0\.1):\d+$"
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_origin_regex=_cors_allow_origin_regex(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -1586,8 +1598,15 @@ def _resolve_bound_host() -> str:
     return _env_bound_host()
 
 
+def _resolve_bound_port() -> int | None:
+    raw = getattr(app.state, "bound_port", None)
+    if isinstance(raw, int) and 0 < raw < 65536:
+        return raw
+    return _env_bound_port()
+
+
 def _is_accepted_browser_origin(origin: str, bound_host: str) -> bool:
-    """True when Origin is loopback / matches the bound host."""
+    """True when Origin matches scheme/host/port of the bound dashboard."""
     origin = (origin or "").strip()
     if not origin or origin == "null":
         return False
@@ -1597,7 +1616,35 @@ def _is_accepted_browser_origin(origin: str, bound_host: str) -> bool:
         return False
     if parsed.scheme not in {"http", "https"}:
         return False
-    return _is_accepted_host(parsed.netloc, bound_host)
+    if not _is_accepted_host(parsed.netloc, bound_host):
+        return False
+    bound_port = _resolve_bound_port()
+    if bound_port is None:
+        # Refuse Origins that omit an explicit port when our bind port is unknown;
+        # default http/https ports are not the dashboard.
+        return parsed.port is not None
+    origin_port = parsed.port
+    if origin_port is None:
+        origin_port = 443 if parsed.scheme == "https" else 80
+    return origin_port == bound_port
+
+
+def _expected_bridge_token() -> str:
+    return (
+        os.environ.get("LASTBROWSER_BRIDGE_TOKEN")
+        or os.environ.get("SIDEKICK_BRIDGE_TOKEN")
+        or ""
+    ).strip()
+
+
+def _has_valid_bridge_token(request: Request) -> bool:
+    expected = _expected_bridge_token()
+    if not expected:
+        return False
+    supplied = request.headers.get("x-lastbrowser-bridge-token", "")
+    if not supplied:
+        return False
+    return hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
 
 
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -1682,6 +1729,15 @@ async def auth_middleware(request: Request, call_next):
                 status_code=503,
                 content={"detail": "Authentication subsystem unavailable"},
             )
+
+        # Desktop shell pairs via the private bridge token — never via HTML.
+        if path == "/api/desktop/session-bootstrap":
+            if not _has_valid_bridge_token(request):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Desktop bridge authentication required"},
+                )
+            return await call_next(request)
 
         # Auth login/status stay reachable without the SPA bootstrap token so the
         # password gate can be satisfied; other public probe paths keep the
@@ -4006,9 +4062,12 @@ def _coerce_worktree_bool(value: Any, default: bool) -> bool:
 
 @app.get("/api/config")
 async def get_config():
+    from web.api.helpers import redact_config_for_api
+
     config = _normalize_config_for_web(load_config())
     # Strip internal keys that the frontend shouldn't see or send back
-    return {k: v for k, v in config.items() if not k.startswith("_")}
+    sanitized = {k: v for k, v in config.items() if not k.startswith("_")}
+    return redact_config_for_api(sanitized)
 
 
 @app.get("/api/config/defaults")
@@ -6680,6 +6739,26 @@ def _is_public_bind() -> bool:
     return getattr(app.state, "bound_host", "") in {"0.0.0.0", "::"}
 
 
+def _ws_upgrade_allowed(ws: "WebSocket") -> bool:
+    """Apply the same host/origin/password gates as HTTP before accepting WS."""
+    bound_host = _resolve_bound_host()
+    host_header = ws.headers.get("host", "")
+    if not _is_accepted_host(host_header, bound_host):
+        return False
+    origin = (ws.headers.get("origin") or "").strip()
+    if origin and not _is_accepted_browser_origin(origin, bound_host):
+        return False
+    try:
+        from web.api.auth import COOKIE_NAME, is_auth_enabled, verify_session
+    except Exception:
+        return False
+    if is_auth_enabled():
+        cookie_value = ws.cookies.get(COOKIE_NAME)
+        if not cookie_value or not verify_session(cookie_value):
+            return False
+    return True
+
+
 def _ws_client_is_allowed(ws: "WebSocket") -> bool:
     """Check if the WebSocket client IP is acceptable.
 
@@ -6793,7 +6872,7 @@ async def pty_ws(ws: WebSocket) -> None:
         await ws.close(code=4401)
         return
 
-    if not _ws_client_is_allowed(ws):
+    if not _ws_client_is_allowed(ws) or not _ws_upgrade_allowed(ws):
         await ws.close(code=4403)
         return
 
@@ -6917,7 +6996,7 @@ async def gateway_ws(ws: WebSocket) -> None:
         await ws.close(code=4401)
         return
 
-    if not _ws_client_is_allowed(ws):
+    if not _ws_client_is_allowed(ws) or not _ws_upgrade_allowed(ws):
         await ws.close(code=4403)
         return
 
@@ -6949,7 +7028,7 @@ async def pub_ws(ws: WebSocket) -> None:
         await ws.close(code=4401)
         return
 
-    if not _ws_client_is_allowed(ws):
+    if not _ws_client_is_allowed(ws) or not _ws_upgrade_allowed(ws):
         await ws.close(code=4403)
         return
 
@@ -6978,7 +7057,7 @@ async def events_ws(ws: WebSocket) -> None:
         await ws.close(code=4401)
         return
 
-    if not _ws_client_is_allowed(ws):
+    if not _ws_client_is_allowed(ws) or not _ws_upgrade_allowed(ws):
         await ws.close(code=4403)
         return
 
@@ -7200,12 +7279,26 @@ def _start_shell_precompress() -> None:
     ).start()
 
 
+@app.get("/api/desktop/session-bootstrap")
+async def desktop_session_bootstrap(request: Request):
+    """Issue the ephemeral API session token to the LastBrowser desktop shell.
+
+    Standalone SPA HTML must not embed this bearer (Daybreak H6). The desktop
+    main process proves possession of LASTBROWSER_BRIDGE_TOKEN instead.
+    """
+    if not _has_valid_bridge_token(request):
+        raise HTTPException(status_code=401, detail="Desktop bridge authentication required")
+    return {
+        "session_token": _SESSION_TOKEN,
+        "token_type": "sidekick_session",
+    }
+
+
 def mount_spa(application: FastAPI):
     """Mount the built SPA. Falls back to index.html for client-side routing.
 
-    The session token is injected into index.html via a ``<script>`` tag so
-    the SPA can authenticate against protected API endpoints without a
-    separate (unauthenticated) token-dispensing endpoint.
+    The reusable session bearer is never embedded in HTML. LastBrowser obtains
+    it via ``/api/desktop/session-bootstrap`` with the private bridge token.
 
     When served behind a path-prefix reverse proxy (e.g.
     ``mission-control.tilos.com/sidekick/*`` -> local Caddy -> :9119), the
@@ -7226,7 +7319,7 @@ def mount_spa(application: FastAPI):
     _index_path = WEB_DIST / "index.html"
 
     def _serve_index(prefix: str = "", request: Request | None = None):
-        """Return index.html with the session token + base-path injected.
+        """Return index.html with base-path injected (never the session bearer).
 
         ``prefix`` is the normalised ``X-Forwarded-Prefix`` (e.g. ``/sidekick``)
         or empty string when served at root.
@@ -7236,14 +7329,9 @@ def mount_spa(application: FastAPI):
         shell is ~274 KB uncompressed, ~47 KB gzipped).
         """
         token = _webui_version_token()
-        # Never embed the reusable session token into a cross-site navigation
-        # response. Host validation already blocks DNS-rebinding Host values;
-        # Sec-Fetch-Site is defense-in-depth for browsers that advertise it.
-        inject_token = True
-        if request is not None:
-            site = (request.headers.get("sec-fetch-site") or "").strip().lower()
-            if site == "cross-site":
-                inject_token = False
+        # Daybreak H6: never publish the process-wide bearer into HTML that any
+        # loopback origin can read.
+        inject_token = False
         # The rendered document only changes when index.html changes on disk or
         # when one of the injected values changes (version token, prefix, token
         # injection). The session token and the embedded-chat flag are
@@ -7267,9 +7355,7 @@ def mount_spa(application: FastAPI):
                 "__WEBUI_VERSION__", token
             )
             chat_js = "true" if _DASHBOARD_EMBEDDED_CHAT_ENABLED else "false"
-            session_token_js = (
-                f'"{_SESSION_TOKEN}"' if inject_token else '""'
-            )
+            session_token_js = '""'
             token_script = (
                 f'<script>window.__SIDEKICK_SESSION_TOKEN__={session_token_js};'
                 f"window.__SIDEKICK_DASHBOARD_EMBEDDED_CHAT__={chat_js};"

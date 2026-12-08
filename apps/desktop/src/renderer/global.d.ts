@@ -240,6 +240,10 @@ declare global {
           error?: string;
         }>;
         clearDeletedProfileData?: (request: { profileId: string; spacePaths: string[] }) => Promise<{ ok: boolean; cleared: number; error?: string }>;
+        syncWebviewTabPartitions?: (request: {
+          entries: Array<{ tabId: string; profileId: string; spacePath?: string | null; incognito?: boolean }>;
+          knownSpacePaths?: string[];
+        }) => Promise<{ ok: boolean }>;
       };
       sidekick: {
         onboardingStatus: () => Promise<OnboardingStatus>;

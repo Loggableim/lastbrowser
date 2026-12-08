@@ -3,6 +3,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { createHash, createPublicKey, createVerify } from 'node:crypto';
 import { dialog, type BrowserWindow, type Session } from 'electron';
+import { isReservedAgentPartition } from './agent-execution-partition.js';
 
 export type ExtensionSource = 'store' | 'unpacked' | 'preset';
 
@@ -587,6 +588,12 @@ export class ExtensionManager {
   }
 
   public async attachToSession(session: Session, isIncognito = false): Promise<void> {
+    // Agent-execution partitions must stay extension-free so browsing add-ons
+    // cannot observe or mutate isolated agent sessions.
+    if (isAgentExecutionSession(session)) {
+      await this.unloadAllFromSession(session);
+      return;
+    }
     for (const record of this.records.values()) {
       if (!record.enabled) continue;
       if (isIncognito && !record.allowInIncognito) continue;
@@ -783,6 +790,7 @@ export class ExtensionManager {
   ): Promise<void> {
     const sessions = this.getActiveSessions();
     for (const session of sessions) {
+      if (isAgentExecutionSession(session)) continue;
       const isIncognito = isInMemorySession(session);
       if (isIncognito && !record.allowInIncognito) continue;
       if (options.incognitoOnly && !isIncognito) continue;
@@ -817,6 +825,8 @@ export class ExtensionManager {
   }
 
   private async loadRecordIntoSession(session: Session, record: ExtensionRecord): Promise<void> {
+    if (isAgentExecutionSession(session)) return;
+
     let loadedIds = this.loadedExtensionIds.get(session);
     if (!loadedIds) {
       loadedIds = new Map<string, string>();
@@ -826,6 +836,20 @@ export class ExtensionManager {
 
     const loaded = await session.loadExtension(record.path, { allowFileAccess: true });
     loadedIds.set(record.id, loaded.id);
+  }
+
+  private async unloadAllFromSession(session: Session): Promise<void> {
+    try {
+      const loaded = typeof session.getAllExtensions === 'function' ? session.getAllExtensions() : [];
+      for (const extension of loaded) {
+        if (typeof session.removeExtension === 'function') {
+          session.removeExtension(extension.id);
+        }
+      }
+    } catch (err) {
+      console.warn('[extensions] Could not clear agent-execution session extensions:', err);
+    }
+    this.loadedExtensionIds.delete(session);
   }
 
   private loadRegistry(): void {
@@ -863,4 +887,15 @@ function isInMemorySession(session: Session): boolean {
   } catch {
     return false;
   }
+}
+
+/** True when Chromium storage for this session is a reserved agent-execution partition. */
+export function isAgentExecutionSession(session: Session): boolean {
+  const storagePath = String(session.storagePath || '');
+  if (/independent_agent_v1_[a-f0-9]{64}/i.test(storagePath)) return true;
+  // Some Electron builds encode the partition in the path with percent-encoding.
+  if (/persist%3aindependent_agent_v1_[a-f0-9]{64}/i.test(storagePath)) return true;
+  // Fall back to partition-style markers when callers pass a synthetic session stub.
+  const partition = String((session as Session & { partition?: string }).partition || '');
+  return isReservedAgentPartition(partition);
 }

@@ -81,7 +81,11 @@ if (process.isMainFrame && isTrustedPreloadDocumentUrl(window.location.href)) co
     clearData: (options?: { cache?: boolean; cookies?: boolean; storage?: boolean }) =>
       ipcRenderer.invoke('lastbrowser:browser:clearData', options),
     clearDeletedProfileData: (request: { profileId: string; spacePaths: string[] }) =>
-      ipcRenderer.invoke('lastbrowser:browser:clearDeletedProfileData', request)
+      ipcRenderer.invoke('lastbrowser:browser:clearDeletedProfileData', request),
+    syncWebviewTabPartitions: (request: {
+      entries: Array<{ tabId: string; profileId: string; spacePath?: string | null; incognito?: boolean }>;
+      knownSpacePaths?: string[];
+    }) => ipcRenderer.invoke('lastbrowser:browser:syncWebviewTabPartitions', request)
   },
   vault: {
     status: () => ipcRenderer.invoke('lastbrowser:vault:status'),

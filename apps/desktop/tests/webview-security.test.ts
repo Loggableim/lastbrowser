@@ -4,6 +4,7 @@ import {
   isAllowedShellWebViewPartition,
   setMainOwnedShellPartitions
 } from '../src/main/webview-security.js';
+import { syncWebviewTabPartitions } from '../src/main/webview-tab-partition-registry.js';
 import { computeAgentExecutionPartition } from '../src/main/agent-execution-partition.js';
 
 describe('WebView attachment security', () => {
@@ -63,6 +64,25 @@ describe('WebView attachment security', () => {
     expect(hardenWebViewAttachment(webPreferences, params)).toBe(true);
     expect(params).toEqual({ src: 'about:blank', partition: 'persist:space_audit_default' });
     expect(webPreferences).toMatchObject({ plugins: true, sandbox: true, webSecurity: true });
+  });
+
+  it('binds tab partitions from Main and ignores renderer overrides', () => {
+    const ownerId = 4242;
+    setMainOwnedShellPartitions(['persist:space_home_default', 'persist:space_audit_default']);
+    syncWebviewTabPartitions(ownerId, [{
+      tabId: 'tab-a',
+      profileId: 'default',
+      spacePath: 'home'
+    }]);
+    const webPreferences: Record<string, unknown> = { partition: 'persist:space_audit_default' };
+    const params: Record<string, unknown> = {
+      partition: 'persist:space_audit_default',
+      src: 'https://example.com',
+      tabid: 'tab-a'
+    };
+    expect(hardenWebViewAttachment(webPreferences, params, { ownerWebContentsId: ownerId })).toBe(true);
+    expect(webPreferences.partition).toBe('persist:space_home_default');
+    expect(params.partition).toBe('persist:space_home_default');
   });
 
   it('rejects cross-Space and reserved agent partitions even when format-valid', () => {

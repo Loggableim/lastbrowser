@@ -8,8 +8,22 @@ import { createUpdateController, normalizeUpdateChannel, type LastbrowserUpdateS
 import { isOfflineTestBuild } from './update-build-variant.js';
 import { acknowledgeUpdateNotice, decideUpdateNotice, parseUpdateNoticeState, recordDownloadedUpdate } from './update-notice-state.js';
 import { WindowsNsisUpdater } from './windows-nsis-updater.js';
+import { LinuxAppImageUpdater } from './linux-appimage-updater.js';
+import { verifyLinuxUpdateSignatureSync } from './linux-update-signature.js';
 
-const autoUpdater = process.platform === 'win32' ? new WindowsNsisUpdater() : electronUpdater.autoUpdater;
+function createAutoUpdater(): AppUpdater {
+  if (process.platform === 'win32') return new WindowsNsisUpdater();
+  if (process.platform === 'linux') return new LinuxAppImageUpdater();
+  return electronUpdater.autoUpdater;
+}
+
+const autoUpdater = createAutoUpdater();
+
+function verifyDownloadedLinuxUpdate(): string | null {
+  const installerPath = (autoUpdater as unknown as { installerPath: string | null }).installerPath;
+  if (!installerPath) return 'No downloaded Linux update is ready to install.';
+  return verifyLinuxUpdateSignatureSync(installerPath, { releaseDir: path.dirname(installerPath) });
+}
 const managedByStore = process.platform === 'win32' && process.windowsStore === true;
 
 let controller: UpdateController | null = null;
@@ -77,6 +91,8 @@ export function registerUpdateIpc(getMainWindow: () => BrowserWindow | null): vo
     currentVersion,
     managedByStore,
     offlineTestBuild,
+    platform: process.platform,
+    verifyDownloadedUpdate: process.platform === 'linux' ? verifyDownloadedLinuxUpdate : undefined,
     forceDevUpdates: process.env.LASTBROWSER_FORCE_DEV_UPDATES === '1',
     automaticUpdatesEnabled: preferences.automaticUpdatesEnabled,
     updateChannel: preferences.channel,

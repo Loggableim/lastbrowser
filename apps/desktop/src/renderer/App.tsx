@@ -117,6 +117,7 @@ import {
   getSavedMemoryEstimateMb,
   type ClosedTab
 } from './tabs.js';
+import { resolveGuestFaviconDataUrl } from './guest-favicon.js';
 import { resolveShellBack, resolveShellForward } from './shell-history.js';
 import { resolveWebviewSrc, type WebviewSrcLock } from './webview-src.js';
 import { brandAssets, sidebarIconForPanel } from './brand.js';
@@ -7207,7 +7208,27 @@ function BrowserMain({
   );
   const renderedTabs = mergeSpaceAudioTabs(activeTabs, audioKeepalive, activeSpacePath, activeProfile.id);
 
-
+  useLayoutEffect(() => {
+    const sync = window.lastbrowser?.browser?.syncWebviewTabPartitions;
+    if (!sync) return;
+    const activeList = tabs && tabs.length > 0 ? tabs : [activeTab];
+    const keepaliveLookup = new Map(
+      audioKeepalive
+        .filter((entry) => entry.profileId === activeProfile.id && entry.spacePath !== activeSpacePath)
+        .map((entry) => [entry.tab.id, entry] as const)
+    );
+    const syncedTabs = mergeSpaceAudioTabs(activeList, audioKeepalive, activeSpacePath, activeProfile.id);
+    const entries = syncedTabs.map((tab) => {
+      const keepaliveEntry = keepaliveLookup.get(tab.id);
+      return {
+        tabId: tab.id,
+        profileId: keepaliveEntry?.profileId ?? activeProfile.id,
+        spacePath: keepaliveEntry?.spacePath ?? activeSpacePath,
+        incognito: tab.incognito
+      };
+    });
+    void sync({ entries, knownSpacePaths });
+  }, [tabs, activeTab.id, audioKeepalive, activeProfile.id, activeSpacePath, knownSpacePaths]);
 
   // Electron creates the guest webContents with the size the <webview> had at
   // mount time, and later CSS/size changes on that element do NOT resize the
@@ -7611,9 +7632,12 @@ function BrowserMain({
     };
     const onFavicon = (event: Event) => {
       const favicons = (event as unknown as { favicons?: string[] }).favicons;
-      if (favicons && favicons.length > 0 && favicons[0]) {
-        onWebviewFavicon?.(activeTab.id, favicons[0]);
-      }
+      const candidate = favicons?.[0];
+      if (!candidate || !onWebviewFavicon) return;
+      const view = webviewRef.current;
+      void resolveGuestFaviconDataUrl(view, candidate).then((dataUrl) => {
+        if (dataUrl) onWebviewFavicon(activeTab.id, dataUrl);
+      });
     };
     const onStartLoading = () => {
       onWebviewLoading?.(activeTab.id, true);
@@ -7687,7 +7711,11 @@ function BrowserMain({
       };
       const onFavicon = (event: Event) => {
         const favicons = (event as Event & { favicons?: string[] }).favicons;
-        if (favicons?.[0]) onWebviewFavicon?.(tabId, favicons[0]);
+        const candidate = favicons?.[0];
+        if (!candidate || !onWebviewFavicon) return;
+        void resolveGuestFaviconDataUrl(view, candidate).then((dataUrl) => {
+          if (dataUrl) onWebviewFavicon(tabId, dataUrl);
+        });
       };
       const onStart = () => onWebviewLoading?.(tabId, true);
       const onStop = () => onWebviewLoading?.(tabId, false);
@@ -8284,6 +8312,7 @@ function BrowserMain({
                       return resolved.src;
                     })()}
                     data-tab-id={tab.id}
+                    tabid={tab.id}
                     className="browser-view"
                     style={isAudioKeepalive
                       ? browserWebviewStyle

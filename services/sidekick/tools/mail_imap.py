@@ -35,6 +35,7 @@ from typing import Any
 import yaml
 
 from shared.paths import sidekick_home
+from tools.mail_secrets import decrypt_mail_secret, encrypt_mail_secret
 from web.api._home import get_active_webui_home
 
 logger = logging.getLogger(__name__)
@@ -109,6 +110,133 @@ _MAIL_PROVIDER_PRESETS: tuple[dict[str, Any], ...] = (
 # ---------------------------------------------------------------------------
 # Config loading
 # ---------------------------------------------------------------------------
+
+
+_MAIL_PASSWORD_KEYS = frozenset(
+    {"imap_pass", "smtp_pass", "password", "imap_pass_enc", "smtp_pass_enc"}
+)
+_IMAP_PASS_ENC = "imap_pass_enc"
+_SMTP_PASS_ENC = "smtp_pass_enc"
+
+
+def _inbox_has_imap_password(inbox: dict) -> bool:
+    return bool(inbox.get("imap_pass") or inbox.get(_IMAP_PASS_ENC) or inbox.get("password"))
+
+
+def _inbox_has_smtp_password(inbox: dict) -> bool:
+    return bool(inbox.get("smtp_pass") or inbox.get(_SMTP_PASS_ENC) or _inbox_has_imap_password(inbox))
+
+
+def resolve_inbox_imap_password(inbox: dict, home: Path | None = None) -> str:
+    """Return the IMAP password for *inbox*, decrypting on-disk secrets when needed."""
+    plain = inbox.get("imap_pass")
+    if plain is not None and str(plain) != "":
+        return str(plain)
+    legacy = inbox.get("password")
+    if legacy is not None and str(legacy) != "":
+        return str(legacy)
+    enc = inbox.get(_IMAP_PASS_ENC)
+    if enc:
+        return decrypt_mail_secret(str(enc), home)
+    return ""
+
+
+def resolve_inbox_smtp_password(inbox: dict, home: Path | None = None) -> str:
+    """Return the SMTP password for *inbox*, decrypting on-disk secrets when needed."""
+    plain = inbox.get("smtp_pass")
+    if plain is not None and str(plain) != "":
+        return str(plain)
+    enc = inbox.get(_SMTP_PASS_ENC)
+    if enc:
+        return decrypt_mail_secret(str(enc), home)
+    return resolve_inbox_imap_password(inbox, home)
+
+
+def _encrypt_inbox_for_storage(inbox: dict, home: Path | None) -> dict:
+    """Prepare one inbox dict for persistence without plaintext passwords."""
+    if not isinstance(inbox, dict):
+        return inbox
+    out = {k: v for k, v in inbox.items() if k not in _MAIL_PASSWORD_KEYS}
+    imap_plain = inbox.get("imap_pass")
+    smtp_plain = inbox.get("smtp_pass")
+    legacy = inbox.get("password")
+    if (not imap_plain) and legacy:
+        imap_plain = legacy
+    if imap_plain is not None and str(imap_plain) != "":
+        out[_IMAP_PASS_ENC] = encrypt_mail_secret(str(imap_plain), home)
+    elif inbox.get(_IMAP_PASS_ENC):
+        out[_IMAP_PASS_ENC] = inbox[_IMAP_PASS_ENC]
+    if smtp_plain is not None and str(smtp_plain) != "":
+        out[_SMTP_PASS_ENC] = encrypt_mail_secret(str(smtp_plain), home)
+    elif inbox.get(_SMTP_PASS_ENC):
+        out[_SMTP_PASS_ENC] = inbox[_SMTP_PASS_ENC]
+    return out
+
+
+def _inbox_needs_password_migration(inbox: dict) -> bool:
+    if not isinstance(inbox, dict):
+        return False
+    if inbox.get("imap_pass") or inbox.get("smtp_pass") or inbox.get("password"):
+        return True
+    return False
+
+
+def prepare_mail_config_for_disk(config: dict, home: Path | None = None) -> dict:
+    """Return a copy of *config* safe to write to ``mail.json`` (encrypted secrets only)."""
+    if not isinstance(config, dict):
+        return {"inboxes": []}
+    base_home = _resolve_mail_home(home)
+    inboxes = config.get("inboxes")
+    if not isinstance(inboxes, list):
+        return dict(config)
+    out = dict(config)
+    out["inboxes"] = [_encrypt_inbox_for_storage(ib, base_home) for ib in inboxes if isinstance(ib, dict)]
+    return out
+
+
+def write_space_mail_config(
+    space_slug: str,
+    config: dict,
+    home: Path | None = None,
+) -> Path:
+    """Encrypt inbox secrets and atomically write ``mail.json`` for *space_slug*."""
+    base_home = _resolve_mail_home(home)
+    mail_path = base_home / "spaces" / space_slug / "mail.json"
+    mail_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = prepare_mail_config_for_disk(config, base_home)
+    temp = mail_path.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    temp.chmod(0o600)
+    os.replace(temp, mail_path)
+    try:
+        mail_path.chmod(0o600)
+    except OSError:
+        pass
+    return mail_path
+
+
+def redact_mail_config_for_api(config: dict | None) -> dict:
+    """Strip mail passwords from API payloads; expose has_password style flags only."""
+    if not isinstance(config, dict):
+        return {"inboxes": []}
+    inboxes = config.get("inboxes")
+    if not isinstance(inboxes, list):
+        return dict(config)
+    safe_inboxes = []
+    for inbox in inboxes:
+        if not isinstance(inbox, dict):
+            continue
+        safe = {k: v for k, v in inbox.items() if k not in _MAIL_PASSWORD_KEYS}
+        if _inbox_has_imap_password(inbox):
+            safe["has_imap_password"] = True
+        if _inbox_has_smtp_password(inbox):
+            safe["has_smtp_password"] = True
+        if inbox.get("password"):
+            safe["has_password"] = True
+        safe_inboxes.append(safe)
+    out = dict(config)
+    out["inboxes"] = safe_inboxes
+    return out
 
 
 def _slugify_mail_account_id(email: str, fallback: str = "mail") -> str:
@@ -328,6 +456,9 @@ def get_space_config(space_slug: str, home: Path | None = None) -> dict | None:
     Returns the parsed JSON dict (with an ``inboxes`` list) or a synthesized
     config from legacy Gmail config / email env vars.  ``None`` is returned
     only when no usable config can be found.
+
+    Plaintext passwords in an on-disk ``mail.json`` are migrated to encrypted
+    fields and the file is rewritten without plaintext.
     """
     base_home = _resolve_mail_home(home)
     path = base_home / "spaces" / space_slug / "mail.json"
@@ -335,6 +466,11 @@ def get_space_config(space_slug: str, home: Path | None = None) -> dict | None:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("inboxes"), list):
+                inboxes = data.get("inboxes", [])
+                needs_migration = any(_inbox_needs_password_migration(ib) for ib in inboxes)
+                if needs_migration:
+                    write_space_mail_config(space_slug, data, home=base_home)
+                    data = prepare_mail_config_for_disk(data, base_home)
                 return data
             logger.warning("mail.json in %s has no 'inboxes' list", space_slug)
         except (json.JSONDecodeError, OSError) as exc:
@@ -415,7 +551,9 @@ def get_imap(inbox: dict) -> imaplib.IMAP4:
     host = inbox["imap_host"]
     port = int(inbox.get("imap_port", 993))
     user = inbox["imap_user"]
-    password = inbox["imap_pass"]
+    password = resolve_inbox_imap_password(inbox)
+    if not password:
+        raise KeyError("imap_pass")
     use_ssl = inbox.get("use_ssl", True)
     password_hash = hashlib.sha256(str(password).encode("utf-8")).hexdigest()
 
@@ -490,7 +628,7 @@ def send_mail(inbox: dict, to_addrs: list[str], message: str) -> dict:
     host = inbox.get("smtp_host")
     port = int(inbox.get("smtp_port", 587))
     user = inbox.get("smtp_user", inbox.get("imap_user", ""))
-    password = inbox.get("smtp_pass", inbox.get("imap_pass", ""))
+    password = resolve_inbox_smtp_password(inbox)
     use_tls = inbox.get("smtp_use_tls", True)
 
     if not host:
@@ -524,7 +662,7 @@ def validate_smtp(inbox: dict) -> None:
     host = inbox.get("smtp_host")
     port = int(inbox.get("smtp_port", 587))
     user = inbox.get("smtp_user", inbox.get("imap_user", ""))
-    password = inbox.get("smtp_pass", inbox.get("imap_pass", ""))
+    password = resolve_inbox_smtp_password(inbox)
     use_tls = inbox.get("smtp_use_tls", True)
 
     if not host:

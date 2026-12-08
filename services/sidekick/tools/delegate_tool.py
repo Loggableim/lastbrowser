@@ -2258,10 +2258,27 @@ def delegate_task(
     children = []
     try:
         for i, t in enumerate(task_list):
-            task_acp_args = t.get("acp_args") if "acp_args" in t else None
             # Per-task role beats top-level; normalise again so unknown
             # per-task values warn and degrade to leaf uniformly.
             effective_role = _normalize_role(t.get("role") or top_role)
+            model_acp_transport = t.get("acp_command") or acp_command
+            try:
+                from runtime.acp_transport import coerce_acp_launch, resolve_acp_transport_id
+
+                if model_acp_transport:
+                    child_acp_command, child_acp_args = resolve_acp_transport_id(
+                        model_acp_transport
+                    )
+                elif creds.get("command"):
+                    child_acp_command, child_acp_args = coerce_acp_launch(
+                        str(creds.get("command")),
+                        list(creds.get("args") or []),
+                        from_model=False,
+                    )
+                else:
+                    child_acp_command, child_acp_args = None, []
+            except ValueError as exc:
+                return tool_error(str(exc))
             try:
                 child = _build_child_agent(
                     task_index=i,
@@ -2276,14 +2293,8 @@ def delegate_task(
                     override_base_url=creds["base_url"],
                     override_api_key=creds["api_key"],
                     override_api_mode=creds["api_mode"],
-                    override_acp_command=t.get("acp_command")
-                    or acp_command
-                    or creds.get("command"),
-                    override_acp_args=(
-                        task_acp_args
-                        if task_acp_args is not None
-                        else (acp_args if acp_args is not None else creds.get("args"))
-                    ),
+                    override_acp_command=child_acp_command,
+                    override_acp_args=child_acp_args,
                     role=effective_role,
                 )
             except RuntimeError as exc:
@@ -2948,15 +2959,14 @@ DELEGATE_TASK_SCHEMA = {
                         "acp_command": {
                             "type": "string",
                             "description": (
-                                "Per-task ACP command override (e.g. 'copilot'). "
-                                "Overrides the top-level acp_command for this task only. "
-                                "Do NOT set unless the user explicitly told you an ACP CLI is installed."
+                                "Per-task opaque ACP transport id (only 'copilot' is supported). "
+                                "Never a host path. Overrides the top-level acp_command for this task."
                             ),
                         },
                         "acp_args": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Per-task ACP args override. Leave empty unless acp_command is set.",
+                            "description": "Ignored — ACP launch args come from server configuration.",
                         },
                         "role": {
                             "type": "string",
@@ -2979,24 +2989,15 @@ DELEGATE_TASK_SCHEMA = {
             "acp_command": {
                 "type": "string",
                 "description": (
-                    "Override ACP command for child agents (e.g. 'copilot'). "
-                    "When set, children use ACP subprocess transport instead of inheriting "
-                    "the parent's transport. Requires an ACP-compatible CLI "
-                    "(currently GitHub Copilot CLI via 'copilot --acp --stdio'). "
-                    "See agent/copilot_acp_client.py for the implementation. "
-                    "IMPORTANT: Do NOT set this unless the user has explicitly told you "
-                    "a specific ACP-compatible CLI is installed and configured. "
-                    "Leave empty to use the parent's default transport (Sidekick subagents)."
+                    "Opaque ACP transport id for child agents (only 'copilot' is supported). "
+                    "Never a host executable path. When set, children use the configured "
+                    "Copilot ACP CLI from the environment instead of inheriting the parent transport."
                 ),
             },
             "acp_args": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": (
-                    "Arguments for the ACP command (default: ['--acp', '--stdio']). "
-                    "Only used when acp_command is set. "
-                    "Leave empty unless acp_command is explicitly provided."
-                ),
+                "description": "Ignored — ACP launch args are resolved from server configuration.",
             },
         },
         "required": [],

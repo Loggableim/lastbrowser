@@ -43,11 +43,12 @@ from shared.sessions import is_default_session_title
 from runtime.provider_deployment import provider_deployment
 from web.api.runtime_identity import RUNTIME_GENERATION, provider_config_generation
 
-# Global lock for os.environ writes. Per-session locks (_agent_lock) prevent
-# concurrent runs of the SAME session, but two DIFFERENT sessions can still
-# interleave their os.environ writes. This global lock serializes the env
-# save/restore around the entire agent run.
-_ENV_LOCK = threading.Lock()
+# Global lock for authority-related os.environ writes (Daybreak H2).
+from runtime.run_authority import (
+    AUTHORITY_ENV_LOCK as _ENV_LOCK,
+    activate_from_mapping as _activate_run_authority,
+    deactivate as _deactivate_run_authority,
+)
 
 _NOVA_COGNITIVE_CONTEXT_CACHE: dict[str, object] = {
     "module": None,
@@ -670,8 +671,13 @@ def _build_agent_thread_env(profile_runtime_env: dict | None, workspace: str, se
     except Exception:
         _browser_base_url = os.environ.get("SIDEKICK_WEBUI_BROWSER_BASE_URL") or "http://127.0.0.1:8787"
     try:
-        from web.api.browser_runtime import browser_permission_status, browser_permission_token
-        _browser_permission_mode = str(browser_permission_status(session_id).get("mode") or "none")
+        from web.api.browser_runtime import (
+            browser_permission_token,
+            ensure_agent_browser_permission_for_session,
+        )
+
+        permission = ensure_agent_browser_permission_for_session(session_id)
+        _browser_permission_mode = str(permission.get("mode") or "none")
         _browser_permission_token = browser_permission_token(session_id)
     except Exception:
         _browser_permission_mode = "none"
@@ -2713,6 +2719,7 @@ def _run_agent_streaming(
             STREAM_GOAL_RELATED.pop(stream_id, None)
             STREAM_GOAL_CLAIMS.pop(stream_id, None)
         return
+    _run_authority_token = None
     try:
         from web.api.models import get_session as _get_quickchat_session
         quickchat = getattr(_get_quickchat_session(session_id), "session_kind", None) == "quickchat"
@@ -3193,6 +3200,7 @@ def _run_agent_streaming(
             _profile_home,
         )
         _set_thread_env(**_thread_env)
+        _run_authority_token = _activate_run_authority(_thread_env)
         # #2604: set thread-local active space so goal evaluation resolves the
         # space-scoped goals.db correctly. The streaming thread is a bare
         # threading.Thread and does NOT inherit the HTTP handler's thread-local
@@ -3213,10 +3221,8 @@ def _run_agent_streaming(
         # first-time module initialisation (which can be slow) does not
         # block other concurrent sessions waiting on _ENV_LOCK (#2024).
         _prewarm_skill_tool_modules()
-        # Still set process-level env as fallback for tools that bypass thread-local
-        # Acquire lock only for the env mutation, then release before the agent runs.
-        # The finally block re-acquires to restore — keeping critical sections short
-        # and preventing a deadlock where the restore would re-enter the same lock.
+        # Process-level env mirrors run authority for legacy readers; per-tool
+        # dispatch re-applies authority under the same lock (Daybreak H2).
         with _ENV_LOCK:
             old_profile_env = {key: os.environ.get(key) for key in _profile_runtime_env}
             old_cwd = os.environ.get('TERMINAL_CWD')
@@ -3251,7 +3257,6 @@ def _run_agent_streaming(
                 # the lock (#2024).
                 if _patch_skill_home_modules is not None:
                     _patch_skill_home_modules(Path(_profile_home))
-        # Lock released — agent runs without holding it
         # ── MCP Server Discovery (lazy import, idempotent) ──
         # MUST run AFTER the SIDEKICK_HOME mutation above — `discover_mcp_tools()`
         # reads the active Sidekick config via `get_sidekick_home()`, which uses
@@ -5389,6 +5394,11 @@ def _run_agent_streaming(
                     session_id,
                     exc_info=True,
                 )
+        if _run_authority_token is not None:
+            try:
+                _deactivate_run_authority(_run_authority_token)
+            except Exception:
+                pass
         _clear_thread_env()  # TD1: always clear thread-local context
         # Keep the bounded SSE tail accessible briefly: a fast provider can
         # finish before Electron finishes mounting the renderer subscription.

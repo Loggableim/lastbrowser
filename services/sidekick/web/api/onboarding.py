@@ -1167,11 +1167,6 @@ def apply_onboarding_setup(body: dict) -> dict:
     if vault_ref:
         # Prefer vault-backed storage: record opaque ref, inject key only into
         # process memory for this runtime, and clear any prior plaintext .env value.
-        if env_key:
-            try:
-                _write_env_file(env_path, {env_key: None})
-            except Exception:
-                logger.debug("Failed to clear plaintext provider env for vault_ref", exc_info=True)
         refs_path = _get_active_profile_home() / "vault-refs.json"
         try:
             existing: dict = {}
@@ -1185,8 +1180,14 @@ def apply_onboarding_setup(body: dict) -> dict:
                 "updated_at": __import__("time").time(),
             }
             refs_path.write_text(json.dumps(existing, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        except Exception:
+        except Exception as exc:
             logger.exception("Failed to persist vault_ref for provider %s", provider)
+            raise ValueError("Failed to persist vault reference; onboarding aborted") from exc
+        if api_key and env_key:
+            try:
+                _write_env_file(env_path, {env_key: None})
+            except Exception:
+                logger.debug("Failed to clear plaintext provider env for vault_ref", exc_info=True)
     elif api_key and env_key:
         _write_env_file(env_path, {env_key: api_key})
 

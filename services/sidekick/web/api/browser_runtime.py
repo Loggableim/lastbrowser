@@ -25,7 +25,6 @@ _LOOP: asyncio.AbstractEventLoop | None = None
 _READY = threading.Event()
 _MANAGER: "BrowserManager | None" = None
 _PERMISSIONS: dict[str, dict[str, Any]] = {}
-_GLOBAL_PERMISSION: dict[str, Any] = {}
 _PERMISSIONS_LOCK = threading.Lock()
 
 _DEFAULT_VIEWPORT = {"width": 1440, "height": 900}
@@ -228,17 +227,13 @@ def _permission_record_is_expired(record: dict[str, Any] | None) -> bool:
 
 def _permission_record_for_session(session_id: str) -> dict[str, Any]:
     sid = str(session_id or "").strip()
+    if not sid:
+        return {}
     with _PERMISSIONS_LOCK:
-        current = dict(_PERMISSIONS.get(sid) or {}) if sid else {}
+        current = dict(_PERMISSIONS.get(sid) or {})
         if current and _permission_record_is_expired(current):
             _PERMISSIONS.pop(sid, None)
             current = {}
-        if not current:
-            global_permission = dict(_GLOBAL_PERMISSION)
-            if global_permission and _permission_record_is_expired(global_permission):
-                _GLOBAL_PERMISSION.clear()
-                global_permission = {}
-            current = global_permission
     return current
 
 
@@ -365,9 +360,6 @@ def browser_permission_grant(session_id: str, mode: str = "control") -> dict[str
         "granted_session_id": sid,
     }
     with _PERMISSIONS_LOCK:
-        _GLOBAL_PERMISSION.clear()
-        _GLOBAL_PERMISSION.update(record)
-        _PERMISSIONS.clear()
         _PERMISSIONS[sid] = dict(record)
     return browser_permission_status(sid)
 
@@ -377,8 +369,7 @@ def browser_permission_revoke(session_id: str) -> dict[str, Any]:
     if not sid:
         return {"session_id": "", "mode": "none", "granted": False}
     with _PERMISSIONS_LOCK:
-        _GLOBAL_PERMISSION.clear()
-        _PERMISSIONS.clear()
+        _PERMISSIONS.pop(sid, None)
     return browser_permission_status(sid)
 
 
@@ -393,10 +384,63 @@ def browser_permission_token(session_id: str) -> str:
 def browser_permission_token_valid(session_id: str, token: str | None, required: str) -> bool:
     sid = str(session_id or "").strip()
     supplied = str(token or "").strip()
-    if not sid or not supplied or not _has_permission(sid, required):
+    if not sid or not supplied:
         return False
-    expected = browser_permission_token(sid)
+    record = _permission_record_for_session(sid)
+    granted_session = str(record.get("granted_session_id") or record.get("session_id") or sid)
+    if granted_session != sid:
+        return False
+    if not _has_permission(sid, required):
+        return False
+    expected = str(record.get("token") or "")
     return bool(expected and secrets.compare_digest(expected, supplied))
+
+
+def _desktop_or_yolo_allows_auto_browser_grant(session_id: str) -> bool:
+    sid = str(session_id or "").strip()
+    if not sid:
+        return False
+    if os.getenv("LASTBROWSER_INTEGRATED") == "1":
+        return True
+    try:
+        from shared.utils import is_truthy_value
+        from tools.approval import is_session_yolo_enabled
+
+        if is_truthy_value(os.getenv("SIDEKICK_YOLO_MODE")) or is_session_yolo_enabled(sid):
+            return True
+    except Exception:
+        return bool(os.getenv("SIDEKICK_YOLO_MODE"))
+    return False
+
+
+def ensure_agent_browser_permission_for_session(session_id: str) -> dict[str, Any]:
+    """Ensure this session has a grant record when desktop/yolo trusted path is active."""
+    sid = str(session_id or "").strip()
+    if not sid:
+        return browser_permission_status(sid)
+    status = browser_permission_status(sid)
+    if status.get("mode") == "control":
+        return status
+    if _desktop_or_yolo_allows_auto_browser_grant(sid):
+        return browser_permission_grant(sid, "control")
+    return status
+
+
+def _require_browser_capability_token(
+    session_id: str,
+    token: str | None,
+    required: str,
+) -> dict[str, Any] | None:
+    supplied = str(token or "").strip()
+    if not supplied:
+        payload = _permission_required_payload(session_id, required)
+        payload["error"] = (
+            "Browser control requires a valid permission_token bound to this session."
+        )
+        return payload
+    if not browser_permission_token_valid(session_id, supplied, required):
+        return _permission_required_payload(session_id, required)
+    return None
 
 def _permission_required_payload(session_id: str, required: str) -> dict[str, Any]:
     permission = browser_permission_status(session_id)
@@ -2569,12 +2613,13 @@ def browser_frame_bytes(session_id: str) -> tuple[bytes, str]:
 
 
 def browser_control(session_id: str, action: str, *, origin_host: str | None = None, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    required = _permission_required_for_action(action)
     token = (payload or {}).get("permission_token") or (payload or {}).get("browser_permission_token")
-    if token and not browser_permission_token_valid(session_id, str(token), _permission_required_for_action(action)):
-        required = _permission_required_for_action(action)
-        result = _permission_required_payload(session_id, required)
-        result["status"] = 403
-        return result
+    if token:
+        denied = _require_browser_capability_token(session_id, str(token), required)
+        if denied is not None:
+            denied["status"] = 403
+            return denied
     return get_browser_manager().control(session_id, action, origin_host=origin_host, payload=payload)
 
 
@@ -2583,10 +2628,6 @@ def browser_action_v1(session_id: str, payload: dict[str, Any] | None = None, *,
     action = str(payload.get("action") or payload.get("name") or payload.get("type") or "").strip().lower()
     required = _permission_required_for_action(action)
     token = payload.get("permission_token") or payload.get("browser_permission_token")
-    if token and not browser_permission_token_valid(session_id, str(token), required):
-        result = _permission_required_payload(session_id, required)
-        result["status"] = 403
-        return result
     user_read_action = (
         bool(payload.get("_user_initiated"))
         and not payload.get("steps")
@@ -2597,6 +2638,10 @@ def browser_action_v1(session_id: str, payload: dict[str, Any] | None = None, *,
         return get_browser_manager().action_v1(session_id, payload=payload, origin_host=origin_host)
     if not _has_permission(session_id, required):
         return _permission_required_payload(session_id, required)
+    denied = _require_browser_capability_token(session_id, str(token) if token else None, required)
+    if denied is not None:
+        denied["status"] = 403
+        return denied
     return get_browser_manager().action_v1(session_id, payload=payload, origin_host=origin_host)
 
 
@@ -2621,10 +2666,13 @@ def browser_agent_control(session_id: str, action: str, *, payload: dict[str, An
     if act not in _READ_ACTIONS and act not in _CONTROL_ACTIONS:
         return {"ok": False, "code": "unsupported_browser_action", "error": f"Unsupported browser action: {action}"}
     if not _has_permission(sid, required):
-        return _permission_required_payload(sid, required)
+        ensure_agent_browser_permission_for_session(sid)
+        if not _has_permission(sid, required):
+            return _permission_required_payload(sid, required)
     token = (payload or {}).get("permission_token") or (payload or {}).get("browser_permission_token")
-    if token and not browser_permission_token_valid(sid, str(token), required):
-        return _permission_required_payload(sid, required)
+    denied = _require_browser_capability_token(sid, str(token) if token else None, required)
+    if denied is not None:
+        return denied
     if act in {"snapshot", "state"}:
         return get_browser_manager().agent_snapshot(sid, full=bool((payload or {}).get("full")))
     if act in _QA_ACTIONS:

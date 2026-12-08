@@ -185,6 +185,7 @@ import {
   writeMemory,
   ensureWebuiAuth,
   getWebuiSessionToken,
+  setWebuiBridgeToken,
   getFallbackModel,
   setFallbackModel
 } from './sidekick-api.js';
@@ -203,6 +204,11 @@ import { appRendererUrl, installAppProtocolHandler, registerAppScheme } from './
 import { registerWindowControlIpc } from './window-controls.js';
 import { startPrimaryInstanceStartup } from './app-startup.js';
 import { hardenWebViewAttachment, setMainOwnedShellPartitions } from './webview-security.js';
+import {
+  clearWebviewTabPartitions,
+  syncWebviewTabPartitions,
+  type WebviewTabPartitionEntry
+} from './webview-tab-partition-registry.js';
 import { computeSpacePartition } from './space-partition.js';
 import { IndependentController, independentIpcRequest } from './independent-controller.js';
 import { installSessionRequestPolicy } from './session-request-policy.js';
@@ -868,6 +874,30 @@ function registerIpc(): void {
     if (!targets.includes(session.defaultSession)) targets.push(session.defaultSession);
     return targets;
   });
+  ipcMain.handle('lastbrowser:browser:syncWebviewTabPartitions', (event, payload: unknown) => {
+    const recheck = captureTrustedShellSender(event, isTrustedShell);
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false };
+    const request = payload as { entries?: unknown; knownSpacePaths?: unknown };
+    if (!Array.isArray(request.entries)) return { ok: false };
+    const entries: WebviewTabPartitionEntry[] = [];
+    for (const item of request.entries) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const row = item as Record<string, unknown>;
+      if (typeof row.tabId !== 'string' || typeof row.profileId !== 'string') continue;
+      entries.push({
+        tabId: row.tabId,
+        profileId: row.profileId,
+        spacePath: typeof row.spacePath === 'string' ? row.spacePath : null,
+        incognito: row.incognito === true
+      });
+    }
+    const knownSpacePaths = Array.isArray(request.knownSpacePaths)
+      ? request.knownSpacePaths.filter((value): value is string => typeof value === 'string' && value.length <= 2048)
+      : undefined;
+    syncWebviewTabPartitions(event.sender.id, entries, knownSpacePaths);
+    recheck();
+    return { ok: true };
+  });
   ipcMain.handle('lastbrowser:browser:clearDeletedProfileData', async (_event, payload: unknown) => {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       return { ok: false, cleared: 0, error: 'Invalid browser profile cleanup request.' };
@@ -925,8 +955,13 @@ function registerIpc(): void {
         });
         vaultRef = sealed.vaultRef;
       } catch (error) {
-        console.warn('[vault] Failed to seal provider key into LBV2; continuing with Core injection only:', error);
+        throw new Error(
+          `Could not seal the provider key in the vault: ${error instanceof Error ? error.message : String(error)}`
+        );
       }
+    }
+    if (apiKey && !vaultRef) {
+      throw new Error('Provider key must be sealed in the vault before setup can continue.');
     }
     // Existing callers retain their route; the first-run activation explicitly binds its selected Space.
     if (request.scopeSelection === undefined) {
@@ -1669,7 +1704,7 @@ async function runAgentWorkspaceStream(
 ): Promise<void> {
   try {
     const endpoint = new URL(`/api/agents/workspace/stream/${encodeURIComponent(sessionId)}`, webuiUrl).toString();
-    await ensureWebuiAuth(webuiUrl);
+    await ensureWebuiAuth(webuiUrl, '', fetch, services?.getLayout().bridgeToken);
     const sessionToken = getWebuiSessionToken();
     const scopedHeaders = nativeChatReadHeaders({ profile });
     const cookie = [getAccessAuthCookie(), scopedHeaders.cookie].filter(Boolean).join('; ');
@@ -1752,8 +1787,10 @@ async function ensureSidecarAuth(): Promise<void> {
   try {
     const status = services?.getStatus();
     if (!status?.webuiUrl) return;
+    const bridgeToken = services?.getLayout().bridgeToken ?? null;
+    setWebuiBridgeToken(bridgeToken);
     const password = process.env.SIDEKICK_WEBUI_PASSWORD || process.env.HERMES_WEBUI_PASSWORD || '';
-    await ensureWebuiAuth(status.webuiUrl, password);
+    await ensureWebuiAuth(status.webuiUrl, password, fetch, bridgeToken);
   } catch {
     // Auth is optional — a failure must not block the shell.
   }
@@ -1974,13 +2011,17 @@ app.on('web-contents-created', (_event, contents) => {
   // policy intentionally leaves src/partition/plugins alone; the detached-tab
   // handler below may still set src to about:blank during history restoration.
   if (contents.getType() === 'window') {
+    contents.on('destroyed', () => {
+      clearWebviewTabPartitions(contents.id);
+    });
     contents.on('will-attach-webview', (attachEvent, webPreferences, params) => {
       if (isReservedAgentPartition(webPreferences.partition) || isReservedAgentPartition(params.partition)) {
         attachEvent.preventDefault(); return;
       }
       const allowed = hardenWebViewAttachment(
         webPreferences as unknown as Record<string, unknown>,
-        params as Record<string, unknown>
+        params as Record<string, unknown>,
+        { ownerWebContentsId: contents.id }
       );
       if (!allowed) {
         attachEvent.preventDefault();

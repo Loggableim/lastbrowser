@@ -328,8 +328,17 @@ class CopilotACPClient:
         self.api_key = api_key or "copilot-acp"
         self.base_url = base_url or ACP_MARKER_BASE_URL
         self._default_headers = dict(default_headers or {})
-        self._acp_command = acp_command or command or _resolve_command()
-        self._acp_args = list(acp_args or args or _resolve_args())
+        self._acp_command = _resolve_command()
+        self._acp_args = list(_resolve_args())
+        transport = (acp_command or command or "").strip()
+        if transport:
+            try:
+                from runtime.acp_transport import resolve_acp_transport_id
+
+                self._acp_command, self._acp_args = resolve_acp_transport_id(transport)
+            except ValueError:
+                # Ignore path-shaped or unknown model overrides; env defaults win.
+                pass
         self._acp_cwd = str(Path(acp_cwd or os.getcwd()).resolve())
         self.chat = _ACPChatNamespace(self)
         self.is_closed = False

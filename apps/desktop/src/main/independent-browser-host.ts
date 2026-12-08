@@ -193,6 +193,19 @@ export class IndependentBrowserHostRegistry {
         throw new BrowserHostError('cleanup_unconfirmed', 'Execution storage remains quarantined');
       if (isAgentExecutionPartition(partition)) this.executionSessions.add(targetSession);
       this.options.attachSession?.(targetSession);
+      // Browsing extensions must never ride along into agent-execution storage.
+      if (isAgentExecutionPartition(partition)) {
+        try {
+          const loaded = typeof targetSession.getAllExtensions === 'function'
+            ? targetSession.getAllExtensions()
+            : [];
+          for (const extension of loaded) {
+            if (typeof targetSession.removeExtension === 'function') {
+              targetSession.removeExtension(extension.id);
+            }
+          }
+        } catch { /* session may not expose extension APIs in tests */ }
+      }
       // Gate remains idle/deny until native cleanup has acknowledged. Preserve account cookies and origin storage.
       await this.clearExecutionWorkers(targetSession, partition);
       if (this.quitting || ticket.expiresAt <= this.now()) throw new BrowserHostError('quitting', 'Lease creation cancelled');

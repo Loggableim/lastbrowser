@@ -38,7 +38,7 @@ import {
   Wrench,
   X
 } from 'lucide-react';
-import type { BrowserTab } from '../tabs.js';
+import { isShellSafeFavicon, type BrowserTab } from '../tabs.js';
 import type { LastbrowserPanelId, SpaceSummary } from '../shell-state.js';
 import { spaceDisplayName } from '../shell-state.js';
 import { prepareSnapTabDrag } from '../types/snap-layouts.js';
@@ -717,7 +717,7 @@ export function SidekickSidebar({
                         <div className="vtab-icon-wrapper">
                           {tab.isLoading ? (
                             <Loader2 size={13} className="tab-spinner" />
-                          ) : tab.favicon ? (
+                          ) : isShellSafeFavicon(tab.favicon) ? (
                             <img
                               src={tab.favicon}
                               alt=""

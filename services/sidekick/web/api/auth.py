@@ -86,11 +86,7 @@ PUBLIC_PATHS = frozenset({
     '/login', '/health', '/favicon.ico', '/sw.js',
     '/api/auth/login', '/api/auth/status',
     '/manifest.json', '/manifest.webmanifest',
-    '/api/errors',
-    '/api/errors/stats',
     '/api/errors/log',
-    '/api/errors/clear',
-    '/api/errors/db-path',
 })
 
 COOKIE_NAME = 'sidekick_session'

@@ -516,6 +516,10 @@ def detect_dangerous_command(command: str) -> tuple:
     Returns:
         (is_dangerous, pattern_key, description) or (False, None, None)
     """
+    raw = str(command or "")
+    if raw.startswith("__sidekick_mcp__:"):
+        label = raw.rsplit(":", 1)[-1]
+        return True, raw, f"Effectful MCP tool: {label}"
     command_lower = _normalize_command_for_detection(command).lower()
     for pattern_re, description in DANGEROUS_PATTERNS_COMPILED:
         if _dangerous_pattern_matches(pattern_re, description, command_lower):

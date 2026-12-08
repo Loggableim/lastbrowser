@@ -240,7 +240,14 @@ export function buildSidecarEnvironment(layout: ServiceLayout, webuiPort: number
   };
   const openCodePlatform = layout.pythonExe.toLowerCase().endsWith('.exe') ? 'win32' : process.platform;
   const bundledOpenCode = resolveOpenCodeClientPath(layout, openCodePlatform);
-  if (bundledOpenCode) env.LASTBROWSER_OPENCODE_BIN = bundledOpenCode;
+  if (bundledOpenCode) {
+    env.LASTBROWSER_OPENCODE_BIN = bundledOpenCode;
+    const pinnedDigest = process.env.LASTBROWSER_OPENCODE_SHA256?.trim()
+      || (openCodePlatform === 'win32'
+        ? 'b4b4cbf6270d5bfaac54c08933a3a7c6068f9288bdc20cbe435f7621d7d0eda6'
+        : '');
+    if (pinnedDigest) env.LASTBROWSER_OPENCODE_SHA256 = pinnedDigest;
+  }
   if (isCdpEnabled()) {
     const cdpPort = String(resolveCdpPort());
     const cdpUrl = formatCdpUrl(Number(cdpPort));

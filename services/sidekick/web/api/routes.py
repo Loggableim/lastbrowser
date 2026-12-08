@@ -1353,6 +1353,7 @@ from web.api.helpers import (
     _security_headers,
     _sanitize_error,
     redact_session_data,
+    redact_config_for_api,
     _redact_text,
     _accepts_gzip,
 )
@@ -1378,6 +1379,8 @@ from tools.mail_imap import get_space_config as _mail_get_space_config
 from tools.mail_imap import release_imap as _mail_release_imap
 from tools.mail_imap import suggest_mail_config as _mail_suggest_config
 from tools.mail_imap import validate_smtp as _mail_validate_smtp
+from tools.mail_imap import redact_mail_config_for_api as _redact_mail_config_for_api
+from tools.mail_imap import write_space_mail_config as _mail_write_space_config
 
 
 def _kanban_unknown_endpoint(handler, parsed, method: str) -> bool:
@@ -4261,7 +4264,7 @@ def _handle_mail_config_get(handler, parsed) -> bool:
     try:
         space_slug = _workspace_slug_from_request(handler, parsed) or "default"
         config = _mail_get_space_config(space_slug, home=_routes_active_home()) or {"inboxes": []}
-        return j(handler, {"success": True, "config": config})
+        return j(handler, {"success": True, "config": _redact_mail_config_for_api(config)})
     except Exception as exc:
         logger.exception("mail_config_get failed")
         return j(handler, {"success": False, "error": str(exc), "config": {"inboxes": []}})
@@ -4277,12 +4280,7 @@ def _handle_mail_config_post(handler, parsed, body) -> bool:
         if not isinstance(config["inboxes"], list):
             return bad(handler, "Invalid config: 'inboxes' must be a list")
         sidekick_home = _routes_active_home()
-        mail_path = sidekick_home / "spaces" / space_slug / "mail.json"
-        mail_path.parent.mkdir(parents=True, exist_ok=True)
-        mail_path.write_text(
-            json.dumps(config, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        _mail_write_space_config(space_slug, config, home=sidekick_home)
         return j(handler, {"success": True})
     except Exception as exc:
         logger.exception("mail_config_post failed")
@@ -4367,7 +4365,7 @@ def _handle_mail_setup_post(handler, parsed, body) -> bool:
                 {
                     "success": False,
                     "error": f"Mail connection failed: {validation_error}",
-                    "config": config,
+                    "config": _redact_mail_config_for_api(config),
                 },
                 status=400,
             )
@@ -4383,15 +4381,12 @@ def _handle_mail_setup_post(handler, parsed, body) -> bool:
                 {
                     "success": False,
                     "error": f"Mail connection failed: {smtp_error}",
-                    "config": config,
+                    "config": _redact_mail_config_for_api(config),
                 },
                 status=400,
             )
 
-        mail_path.write_text(
-            json.dumps(config, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        mail_path = _mail_write_space_config(space_slug, config, home=sidekick_home)
 
         install_result = install_app(
             "imap-mail",
@@ -4417,11 +4412,13 @@ def _handle_mail_setup_post(handler, parsed, body) -> bool:
             activation_error = "Failed to activate Mail in the current space"
 
         payload = dict(result)
+        if isinstance(payload.get("config"), dict):
+            payload["config"] = _redact_mail_config_for_api(payload["config"])
         payload.update(
             {
                 "success": True,
                 "space_slug": space_slug,
-                "config": config,
+                "config": _redact_mail_config_for_api(config),
                 "mail_path": str(mail_path),
                 "space_active": bool(activate),
                 "activation_changed": activation_changed,
@@ -5731,7 +5728,7 @@ def handle_get(handler, parsed) -> bool:
                 config = ws.load_config()
                 if config.get("_space_config_malformed"):
                     return bad(handler, "Space config is malformed; refusing to use source", status=409)
-                return j(handler, {"config": config})
+                return j(handler, {"config": redact_config_for_api(config)})
         return bad(handler, "Space not found", status=404)
 
     # â”€â”€ Space Agents (GET) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -6926,12 +6923,25 @@ def _handle_post_parsed(handler, parsed, body, diag=None):
             mode = str(body.get("mode") or "control").strip().lower()
             enabled = body.get("enabled")
             action = str(body.get("action") or "").strip().lower()
-            if enabled is False or action == "revoke" or mode == "none":
-                permission = browser_permission_revoke(session_id)
-            elif action == "status":
+            if action == "status":
                 permission = browser_permission_status(session_id)
             else:
-                permission = browser_permission_grant(session_id, mode)
+                if not (handler.headers.get("Origin") or handler.headers.get("Referer")):
+                    return j(
+                        handler,
+                        {
+                            "ok": False,
+                            "code": "browser_permission_user_required",
+                            "error": "Browser permission grants must be initiated from the WebUI session.",
+                        },
+                        status=403,
+                    )
+                if enabled is False or action == "revoke" or mode == "none":
+                    permission = browser_permission_revoke(session_id)
+                else:
+                    if mode not in {"read", "control"}:
+                        return bad(handler, "permission mode must be read or control")
+                    permission = browser_permission_grant(session_id, mode)
             return j(handler, {"ok": True, "permission": permission})
         except Exception as exc:
             logger.exception("browser permission failed")
@@ -7146,7 +7156,7 @@ def _handle_post_parsed(handler, parsed, body, diag=None):
                 )
             except SpaceGovernanceError as exc:
                 return bad(handler, str(exc), status=409)
-        return j(handler, {"config": ws.load_config()})
+        return j(handler, {"config": redact_config_for_api(ws.load_config())})
 
     # â”€â”€ Space Agent API (POST) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if parsed.path == "/api/space/agents/list":
@@ -10166,12 +10176,12 @@ def _handle_terminal_start(handler, body):
 
 def _handle_terminal_input(handler, body):
     try:
-        require(body, "session_id")
+        sid, _workspace = _terminal_session_and_workspace(body)
         data = str(body.get("data", ""))
         if len(data) > 8192:
             return bad(handler, "input too large", 413)
         from web.api.terminal import write_terminal
-        write_terminal(body["session_id"], data)
+        write_terminal(sid, data)
         return j(handler, {"ok": True})
     except KeyError as e:
         return bad(handler, str(e), 404)
@@ -10183,10 +10193,10 @@ def _handle_terminal_input(handler, body):
 
 def _handle_terminal_resize(handler, body):
     try:
-        require(body, "session_id")
+        sid, _workspace = _terminal_session_and_workspace(body)
         from web.api.terminal import resize_terminal
         resize_terminal(
-            body["session_id"],
+            sid,
             rows=int(body.get("rows") or 24),
             cols=int(body.get("cols") or 80),
         )
@@ -10201,9 +10211,9 @@ def _handle_terminal_resize(handler, body):
 
 def _handle_terminal_close(handler, body):
     try:
-        require(body, "session_id")
+        sid, _workspace = _terminal_session_and_workspace(body)
         from web.api.terminal import close_terminal
-        closed = close_terminal(body["session_id"])
+        closed = close_terminal(sid)
         return j(handler, {"ok": True, "closed": closed})
     except ValueError as e:
         return bad(handler, str(e), 400)
@@ -11949,6 +11959,15 @@ def _handle_mcp_tool_call(handler, body):
             return bad(handler, f"MCP tool '{tool_name}' is not registered for server '{server_name}'")
         if entry.check_fn is not None and not entry.check_fn():
             return bad(handler, f"MCP tool '{tool_name}' is unavailable")
+        from tools.mcp_authorization import ensure_mcp_tool_authorized
+
+        denial = ensure_mcp_tool_authorized(tool_name, arguments)
+        if denial:
+            try:
+                payload = json.loads(denial)
+            except (TypeError, ValueError):
+                payload = {"error": denial}
+            return j(handler, {"ok": False, **payload}, status=403)
         result = registry.dispatch(tool_name, arguments)
         if isinstance(result, str):
             try:
@@ -13944,6 +13963,7 @@ def _handle_chat_sync(handler, body):
 def _handle_chat_sync_admitted(handler, body, s, msg, workspace, captured_space_profile):
     from runtime.gateway.session_context import clear_session_vars, set_session_vars
 
+    _run_authority_token = None
     with _get_session_agent_lock(s.session_id):
         s.workspace = workspace
         from runtime.independent.chat_binding import mark_legacy_writer
@@ -13954,7 +13974,23 @@ def _handle_chat_sync_admitted(handler, body, s, msg, workspace, captured_space_
         )[:2]
         s.model = model
         s.model_provider = model_provider
-    from web.api.streaming import _ENV_LOCK
+    from runtime.run_authority import (
+        AUTHORITY_ENV_LOCK as _ENV_LOCK,
+        activate_from_mapping as _activate_run_authority,
+        deactivate as _deactivate_run_authority,
+    )
+    from web.api.streaming import _build_agent_thread_env
+
+    _workspace_root = str(Path(workspace).expanduser().resolve())
+    _profile_home = str(get_webui_home())
+    try:
+        from web.api.profiles import get_profile_home
+
+        _profile_home = str(get_profile_home(getattr(s, "profile", None)))
+    except Exception:
+        pass
+    _chat_thread_env = _build_agent_thread_env(None, str(workspace), s.session_id, _profile_home)
+    _run_authority_token = _activate_run_authority(_chat_thread_env)
 
     with _ENV_LOCK:
         old_cwd = os.environ.get("TERMINAL_CWD")
@@ -13968,7 +14004,6 @@ def _handle_chat_sync_admitted(handler, body, s, msg, workspace, captured_space_
         old_session_key = os.environ.get("SIDEKICK_SESSION_KEY")
         old_write_safe_root = os.environ.get("SIDEKICK_WRITE_SAFE_ROOT")
         old_file_safe_root = os.environ.get("SIDEKICK_FILE_SAFE_ROOT")
-        _workspace_root = str(Path(workspace).expanduser().resolve())
         os.environ["SIDEKICK_WRITE_SAFE_ROOT"] = _workspace_root
         os.environ["SIDEKICK_FILE_SAFE_ROOT"] = _workspace_root
         os.environ["SIDEKICK_PLATFORM"] = "webui"
@@ -13978,6 +14013,9 @@ def _handle_chat_sync_admitted(handler, body, s, msg, workspace, captured_space_
         os.environ["SIDEKICK_EXEC_ASK"] = "1"
         os.environ["SIDEKICK_SESSION_KEY"] = s.session_id
         os.environ["SIDEKICK_SESSION_KEY"] = s.session_id
+        for _key, _value in _chat_thread_env.items():
+            if _key.startswith("SIDEKICK_WEBUI_BROWSER_") and _value is not None:
+                os.environ[_key] = str(_value)
     _session_context_tokens = set_session_vars(platform="webui", session_key=s.session_id)
     try:
         from run_agent import AIAgent
@@ -14092,6 +14130,11 @@ def _handle_chat_sync_admitted(handler, body, s, msg, workspace, captured_space_
                 persist_user_message=msg,
             )
     finally:
+        if _run_authority_token is not None:
+            try:
+                _deactivate_run_authority(_run_authority_token)
+            except Exception:
+                pass
         clear_session_vars(_session_context_tokens)
         with _ENV_LOCK:
             if old_cwd is None:

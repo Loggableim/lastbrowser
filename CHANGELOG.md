@@ -5,7 +5,27 @@ The project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [0.1.61] - Unreleased
+## [0.1.63] - 2026-12-08 (Store candidate)
+
+### Features and fixes
+- Integrate Store readiness work from draft PR #387: Microsoft Store / Linux download routing, AI provider routing (including OpenCode v2 and Groq beta), protected-space and window/shortcut fixes, destructive-command approval hardening, and expanded Store preflight.
+- Fail closed before Windows packaging when pinned Local-AI engines are not staged under `apps/desktop/runtime/local-ai` (partial carry from draft PR #376).
+- Keep package version aligned for a Microsoft Store-oriented release beyond published `v0.1.60` and `beta-0.1.62-rc2`.
+
+### Verification
+- See the `release/0.1.63` PR checks and local `npm run verify:store` / desktop test results.
+
+---
+
+## [0.1.62] - 2026-11-20 (beta RC2)
+
+### Features and fixes
+- External links with file-like suffixes open correctly; Windows mouse Back/Forward navigate the active window; explicit local AI provider selection is preserved.
+- Protected Space activation/shutdown, window sizing, detached tabs, and Store packaging scripts were improved on the beta line.
+
+---
+
+## [0.1.61] - Unreleased (superseded by 0.1.62/0.1.63 Store line)
 
 ### Features and fixes
 - Improve local Ollama setup, model discovery, and chat routing on Windows.

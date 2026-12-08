@@ -127,6 +127,9 @@ jobs:
       - name: Build desktop application
         run: npm --workspace apps/desktop run build
 
+      - name: Verify staged Local AI engines
+        run: npm --workspace apps/desktop run verify:local-ai
+
       - name: Install the Artifact Signing client module
         shell: pwsh
         run: Install-Module -Name TrustedSigning -RequiredVersion '0.5.3' -Scope CurrentUser -Repository PSGallery -Force

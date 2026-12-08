@@ -1,6 +1,6 @@
 {
   "name": "@lastbrowser/desktop",
-  "version": "0.1.62",
+  "version": "0.1.63",
   "private": true,
   "type": "module",
   "description": "LastBrowser Electron desktop shell.",
@@ -16,6 +16,7 @@
     "prepare:local-model-engines": "node scripts/prepare-local-model-engines.mjs",
     "prepare:space-runtime": "node scripts/prepare-windows-space-runtime.mjs",
     "prepare:space-runtime:online": "node scripts/prepare-windows-space-runtime.mjs --download",
+    "verify:local-ai": "node scripts/verify-local-ai-staged.mjs",
     "build:installer-assets": "python scripts/generate-installer-assets.py",
     "build": "npm run build:main && npm run build:renderer",
     "build:main": "tsc -p tsconfig.main.json && node scripts/build-preload.mjs && node scripts/stage-packaged-ms.mjs",
@@ -27,8 +28,8 @@
     "smoke:linux:fresh-profile": "node scripts/smoke-linux-fresh-profile.mjs",
     "sync:sidekick": "node -e \"console.log('[sync:sidekick] Sidekick is integrated directly in-tree.')\"",
     "catalog:generate": "node scripts/generate-api-catalog.mjs",
-    "package:win": "npm run prepare:python && npm run prepare:space-runtime && npm run build:installer-assets && npm run build && electron-builder --win nsis portable",
-    "package:win:publish": "npm run prepare:python && npm run prepare:space-runtime && npm run build:installer-assets && npm run build && electron-builder --win nsis portable --publish never",
+    "package:win": "npm run prepare:python && npm run prepare:space-runtime && npm run verify:local-ai && npm run build:installer-assets && npm run build && electron-builder --win nsis portable",
+    "package:win:publish": "npm run prepare:python && npm run prepare:space-runtime && npm run verify:local-ai && npm run build:installer-assets && npm run build && electron-builder --win nsis portable --publish never",
     "package:store:payload": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/build-store-payload.ps1",
     "package:store:msix": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/package-store-msix.ps1",
     "package:linux": "node scripts/linux-release-checksums.mjs --check-key && npm run prepare:python && node scripts/stage-opencode-client.mjs && npm run build && electron-builder --linux tar.gz AppImage --config.electronVersion=45.2.1+wvcus --config.electronDownload.mirror=https://github.com/castlabs/electron-releases/releases/download/ && node scripts/fix-linux-apprun.mjs && node scripts/stage-linux-fuse-launcher.mjs && node scripts/linux-release-checksums.mjs release"

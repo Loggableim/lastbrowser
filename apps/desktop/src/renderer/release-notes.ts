@@ -8,6 +8,19 @@ export type LocalReleaseNotes = { version: string; changes: readonly string[] };
 // the current UI or from an online changelog at runtime.
 const releaseNotes: Array<{ version: string; changes: Record<DesktopLocaleId, readonly string[]> }> = [
   {
+    version: '0.1.63',
+    changes: {
+      en: ['Microsoft Store and Linux downloads are prioritized on the website.', 'Windows packaging refuses to continue if Local-AI engines are not staged.', 'Browser shortcuts stay in the window that received them, including detached tabs.'],
+      de: ['Microsoft Store- und Linux-Downloads haben Vorrang auf der Website.', 'Die Windows-Paketierung bricht ab, wenn Local-AI-Engines fehlen.', 'Tastenkürzel bleiben im Fenster, das sie empfangen hat – auch bei abgelösten Tabs.'],
+      it: ['I download Microsoft Store e Linux hanno priorità sul sito.', 'Il packaging Windows si interrompe se i motori Local-AI non sono preparati.', 'Le scorciatoie restano nella finestra che le ha ricevute, anche con schede staccate.'],
+      es: ['Las descargas de Microsoft Store y Linux tienen prioridad en el sitio.', 'El empaquetado de Windows se detiene si faltan los motores Local-AI.', 'Los atajos permanecen en la ventana que los recibió, también con pestañas desacopladas.'],
+      fr: ['Les téléchargements Microsoft Store et Linux sont prioritaires sur le site.', 'Le packaging Windows s’arrête si les moteurs Local-AI ne sont pas préparés.', 'Les raccourcis restent dans la fenêtre qui les a reçus, y compris les onglets détachés.'],
+      'pt-BR': ['Downloads da Microsoft Store e Linux têm prioridade no site.', 'O empacotamento no Windows para se os motores Local-AI não estiverem preparados.', 'Atalhos permanecem na janela que os recebeu, inclusive em abas destacadas.'],
+      ru: ['Загрузки Microsoft Store и Linux приоритетны на сайте.', 'Сборка Windows останавливается, если движки Local-AI не подготовлены.', 'Горячие клавиши остаются в окне, которое их получило, в том числе в отсоединённых вкладках.'],
+      ja: ['ウェブサイトでは Microsoft Store と Linux のダウンロードを優先します。', 'Local-AI エンジンが未準備の場合、Windows パッケージ作成は中止します。', 'ショートカットは受け取ったウィンドウ（切り離したタブ含む）に留まります。']
+    }
+  },
+  {
     version: '0.1.62',
     changes: {
       en: ['External web links ending in file-like extensions now open correctly.', 'On Windows, mouse Back and Forward buttons navigate the active window.', 'AI provider selection no longer silently switches away from an explicitly selected local provider.'],

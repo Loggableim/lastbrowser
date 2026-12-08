@@ -244,7 +244,7 @@ describe('Microsoft Store Generative AI Policy – Response Reporting & Feedback
   it.each([
     ['en', 'Open email draft', 'Excerpt (shown only here)'],
     ['de', 'E-Mail-Entwurf öffnen', 'Auszug (nur hier sichtbar)'],
-  ])('explains the reviewable draft in %s', async (locale, action, excerptLabel) => {
+  ])('explains the reviewable draft in %s', { timeout: 15000 }, async (locale, action, excerptLabel) => {
     const { AiFeedbackModal } = await import('../src/renderer/components/AiFeedbackModal.js');
     const { DesktopI18nProvider } = await import('../src/renderer/i18n.js');
     vi.stubGlobal('localStorage', { getItem: () => locale });

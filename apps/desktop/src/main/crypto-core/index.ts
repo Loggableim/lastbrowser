@@ -38,3 +38,13 @@ export {
 export { planLegacyMigrations, phaseAMigrationHooks } from './migration.js';
 export { CryptoCore } from './core.js';
 export { registerVaultIpc } from './ipc.js';
+export {
+  assertYubiShare,
+  registerYubikeyB,
+  removeYubikeyB,
+  unlockWithYubikeyB,
+  exportYubiShare
+} from './yubikey-b.js';
+export type { UnlockPolicyV1 } from './yubikey-b.js';
+export type { WrapIkmOptions } from './aead.js';
+export { YUBI_SHARE_SIZE } from './constants.js';

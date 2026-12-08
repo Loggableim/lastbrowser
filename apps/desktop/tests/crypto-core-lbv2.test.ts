@@ -22,7 +22,10 @@ import {
   wipeWrapKeys,
   zeroize,
   CryptoCore,
-  clearCapabilities
+  clearCapabilities,
+  assertYubiShare,
+  exportYubiShare,
+  registerYubikeyB
 } from '../src/main/crypto-core/index.js';
 
 function mockSafeStorage() {
@@ -183,5 +186,43 @@ describe('CryptoCore provider path + capability denial', () => {
     expect(meta.byteLength).toBe(Buffer.byteLength('only-in-core'));
     expect(meta).not.toHaveProperty('plaintext');
     core.lock();
+  });
+});
+
+describe('YubiKey Modus B IKM slot (Phase A planning)', () => {
+  it('mixes yubi_share into wrap keys and fails closed when required', () => {
+    const shared = randomBytes(64);
+    const keyId = randomBytes(16);
+    const share = randomBytes(32);
+    const withShare = deriveWrapKeys(shared, keyId, 1, KIND.provider, { yubiShare: share });
+    const without = deriveWrapKeys(shared, keyId, 1, KIND.provider);
+    expect(Buffer.from(withShare.aes)).not.toEqual(Buffer.from(without.aes));
+    expect(() => deriveWrapKeys(shared, keyId, 1, KIND.provider, { requireYubiShare: true })).toThrow(/require_yubikey_b/i);
+    assertYubiShare(share, true);
+    expect(() => assertYubiShare(undefined, true)).toThrow(/require_yubikey_b/i);
+    expect(() => registerYubikeyB()).toThrow(/Phase D/i);
+    expect(() => exportYubiShare()).toThrow(/forbidden/i);
+    wipeWrapKeys(withShare);
+    wipeWrapKeys(without);
+    zeroize(shared, keyId, share);
+  });
+
+  it('seals/opens LBV2 with yubi_share when required', async () => {
+    const identity = deriveDeviceIdentity(randomBytes(32));
+    const share = randomBytes(32);
+    const plaintext = new TextEncoder().encode('yubi-bound-secret');
+    const sealed = await sealLbv2({
+      kind: KIND.unlockPolicy,
+      identity,
+      plaintext,
+      yubiShare: share,
+      requireYubiShare: true
+    });
+    expect(sealed.aad.kind).toBe(KIND.unlockPolicy);
+    await expect(openLbv2(sealed.bytes, identity, { requireYubiShare: true })).rejects.toThrow(/require_yubikey_b/i);
+    const opened = await openLbv2(sealed.bytes, identity, { yubiShare: share, requireYubiShare: true });
+    expect(new TextDecoder().decode(opened.plaintext)).toBe('yubi-bound-secret');
+    wipeDeviceIdentity(identity);
+    zeroize(share, plaintext, opened.plaintext);
   });
 });

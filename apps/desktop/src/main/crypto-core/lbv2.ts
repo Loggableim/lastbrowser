@@ -47,6 +47,10 @@ export type SealOptions = {
   providerId?: string;
   profileId?: string;
   passphrase?: Uint8Array;
+  /** Optional YubiKey Modus B share (Phase D); mixed into wrap IKM when present. */
+  yubiShare?: Uint8Array;
+  /** Fail-closed when unlock-policy requires Modus B and share is missing. */
+  requireYubiShare?: boolean;
   preferSingleAead?: boolean;
 };
 
@@ -59,6 +63,7 @@ function kindLabel(kind: BlobKind): string {
     case KIND.password: return 'password';
     case KIND.backup: return 'backup';
     case KIND.capability: return 'capability';
+    case KIND.unlockPolicy: return 'unlock-policy';
     case KIND.vaultMaster: return 'vaultmaster';
     default: return String(kind);
   }
@@ -122,7 +127,11 @@ export async function sealLbv2(options: SealOptions): Promise<Lbv2Blob> {
       keyId,
       epoch,
       options.kind,
-      argon2Material
+      {
+        argon2Material,
+        yubiShare: options.yubiShare,
+        requireYubiShare: options.requireYubiShare === true
+      }
     );
     try {
       const sealed = dualAeadEncrypt(
@@ -172,6 +181,8 @@ export async function openLbv2(
   identity: DeviceHybridIdentity,
   extras?: {
     passphrase?: Uint8Array;
+    yubiShare?: Uint8Array;
+    requireYubiShare?: boolean;
     spaceId?: string;
     providerId?: string;
     profileId?: string;
@@ -223,7 +234,11 @@ export async function openLbv2(
     if (extras?.passphrase?.length) {
       argon2Material = await deriveArgon2id(extras.passphrase, keyId);
     }
-    const wrapKeys = deriveWrapKeys(shared, keyId, epoch, kind, argon2Material);
+    const wrapKeys = deriveWrapKeys(shared, keyId, epoch, kind, {
+      argon2Material,
+      yubiShare: extras?.yubiShare,
+      requireYubiShare: extras?.requireYubiShare === true
+    });
     try {
       const plaintext = dualAeadDecrypt(wrapKeys, ciphertext, tags, nonceOuter, nonceInner, te.encode(json), mode);
       return { plaintext, aad, mode };
@@ -231,7 +246,7 @@ export async function openLbv2(
       wipeWrapKeys(wrapKeys);
     }
   } finally {
-    zeroize(shared, kemCt, argon2Material);
+    zeroize(shared, kemCt, argon2Material, extras?.yubiShare);
   }
 }
 

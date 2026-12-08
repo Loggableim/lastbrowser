@@ -9,6 +9,8 @@ export const KIND = {
   password: 3,
   backup: 4,
   capability: 5,
+  /** Unlock-policy blob (YubiKey Modus B registration / require flags). Phase D fills it. */
+  unlockPolicy: 6,
   /** Internal meta: VaultMaster sealed to device identity (not a public kind). */
   vaultMaster: 0
 } as const;
@@ -27,6 +29,8 @@ export const AEAD_TAG_SIZE = 16;
 export const TAGS_SIZE = AEAD_TAG_SIZE * 2;
 export const DEVICE_ROOT_SIZE = 32;
 export const VAULT_MASTER_SIZE = 32;
+/** Optional YubiKey Modus B key share mixed into wrap IKM (Zielbild Phase D). */
+export const YUBI_SHARE_SIZE = 32;
 
 export const ARGON2 = {
   memoryKiB: 64 * 1024,

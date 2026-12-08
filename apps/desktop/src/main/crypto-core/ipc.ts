@@ -2,6 +2,12 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import { KIND } from './constants.js';
 import type { CryptoCore } from './core.js';
 import { denyGetRawKey } from './capabilities.js';
+import {
+  exportYubiShare,
+  registerYubikeyB,
+  removeYubikeyB,
+  unlockWithYubikeyB
+} from './yubikey-b.js';
 
 export type VaultIpcTrust = {
   /** Recheck that the sender is the trusted shell before mutating vault state. */
@@ -130,4 +136,19 @@ export function registerVaultIpc(
 
   // Explicit forbidden surface — present so miswired preload calls fail closed.
   ipcMain.handle('lastbrowser:vault:get_raw_key', async () => denyGetRawKey());
+
+  // Phase D stubs (Zielbild): register/remove/unlock Modus B — fail closed in Phase A.
+  ipcMain.handle('lastbrowser:vault:register_yubikey_b', async (event) => {
+    trust.assertTrusted(event);
+    return registerYubikeyB();
+  });
+  ipcMain.handle('lastbrowser:vault:remove_yubikey_b', async (event) => {
+    trust.assertTrusted(event);
+    return removeYubikeyB();
+  });
+  ipcMain.handle('lastbrowser:vault:unlock_with_yubikey_b', async (event) => {
+    trust.assertTrusted(event);
+    return unlockWithYubikeyB();
+  });
+  ipcMain.handle('lastbrowser:vault:export_yubi_share', async () => exportYubiShare());
 }

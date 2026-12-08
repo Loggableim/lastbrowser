@@ -13,9 +13,20 @@ export type WrapKeys = {
   chacha: Uint8Array;
 };
 
+export type WrapIkmOptions = {
+  argon2Material?: Uint8Array;
+  /** Optional YubiKey Modus B share (32 bytes). Mixed into IKM after Argon2 when present. */
+  yubiShare?: Uint8Array;
+  /**
+   * When true (unlock-policy `require_yubikey_b`), missing/invalid share fails closed.
+   * No fallback to “TPM/passphrase only”.
+   */
+  requireYubiShare?: boolean;
+};
+
 /**
- * Derive dual-AEAD keys from hybrid shared secret (+ optional Argon2id material).
- * prk = HKDF-Extract(salt=key_id||epoch, ikm=ss_x||ss_k[||argon2])
+ * Derive dual-AEAD keys from hybrid shared secret (+ optional Argon2id / YubiKey share).
+ * prk = HKDF-Extract(salt=key_id||epoch, ikm=ss_x||ss_k[||argon2][||yubi_share])
  * k_out = HKDF-Expand(prk, "lb/v1/wrap/"+kind, 64) → k_aes || k_chacha
  */
 export function deriveWrapKeys(
@@ -23,19 +34,42 @@ export function deriveWrapKeys(
   keyId: Uint8Array,
   epoch: number,
   kind: number,
-  argon2Material?: Uint8Array
+  argon2MaterialOrOptions?: Uint8Array | WrapIkmOptions
 ): WrapKeys {
+  const opts: WrapIkmOptions =
+    argon2MaterialOrOptions instanceof Uint8Array || Buffer.isBuffer(argon2MaterialOrOptions)
+      ? { argon2Material: argon2MaterialOrOptions as Uint8Array }
+      : (argon2MaterialOrOptions ?? {});
+  const argon2Material = opts.argon2Material;
+  const yubiShare = opts.yubiShare;
+
+  if (opts.requireYubiShare) {
+    if (!yubiShare || yubiShare.length !== 32) {
+      throw new Error('YubiKey Modus B share required (require_yubikey_b); unlock refused.');
+    }
+  } else if (yubiShare && yubiShare.length !== 32) {
+    throw new TypeError('yubi_share must be 32 bytes when provided');
+  }
+
   const salt = new Uint8Array(keyId.length + 4);
   salt.set(keyId, 0);
   const view = new DataView(salt.buffer, salt.byteOffset + keyId.length, 4);
   view.setUint32(0, epoch >>> 0, false);
 
+  const parts: Uint8Array[] = [sharedSecret];
+  if (argon2Material && argon2Material.length) parts.push(argon2Material);
+  if (yubiShare && yubiShare.length) parts.push(yubiShare);
+
   let ikm = sharedSecret;
   let ownedIkm = false;
-  if (argon2Material && argon2Material.length) {
-    ikm = new Uint8Array(sharedSecret.length + argon2Material.length);
-    ikm.set(sharedSecret, 0);
-    ikm.set(argon2Material, sharedSecret.length);
+  if (parts.length > 1) {
+    const total = parts.reduce((n, p) => n + p.length, 0);
+    ikm = new Uint8Array(total);
+    let o = 0;
+    for (const part of parts) {
+      ikm.set(part, o);
+      o += part.length;
+    }
     ownedIkm = true;
   }
 

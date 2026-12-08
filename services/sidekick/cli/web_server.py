@@ -4490,17 +4490,49 @@ async def remove_env_var(body: EnvVarDelete):
         raise HTTPException(status_code=500, detail="Internal server error") from exc
 
 
+def _require_password_authenticated_session(request: Request) -> None:
+    """Require a WebUI password login session for secret-returning routes.
+
+    The ephemeral SPA session token alone is not enough to disclose provider
+    secrets: a Cross-Site / token-injection client must also present a valid
+    ``sidekick_session`` cookie from an interactive password login. When no
+    WebUI password is configured, secret reveal stays fail-closed.
+    """
+    from web.api.auth import COOKIE_NAME, is_auth_enabled, verify_session
+
+    if not is_auth_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Secret reveal requires a WebUI password. "
+                "Configure SIDEKICK_WEBUI_PASSWORD or Settings → password, "
+                "then sign in before revealing provider secrets."
+            ),
+        )
+    cookie_value = request.cookies.get(COOKIE_NAME)
+    if not cookie_value or not verify_session(cookie_value):
+        raise HTTPException(
+            status_code=401,
+            detail="Password-authenticated WebUI session required to reveal secrets.",
+        )
+
+
 @app.post("/api/env/reveal")
 async def reveal_env_var(body: EnvVarReveal, request: Request):
     """Return the real (unredacted) value of a single env var.
 
     Protected by:
     - Ephemeral session token (generated per server start, injected into SPA)
+    - Password-authenticated interactive WebUI session (not token alone)
     - Rate limiting (max 5 reveals per 30s window)
     - Audit logging
+
+    Full ``.env`` dumps are never returned to browser clients.
     """
     # --- Token check ---
     _require_token(request)
+    # --- Password gate (Daybreak: secrets without WebUI password) ---
+    _require_password_authenticated_session(request)
 
     # --- Rate limit ---
     now = time.time()
@@ -6298,7 +6330,10 @@ class RawConfigUpdate(BaseModel):
 
 
 @app.get("/api/config/raw")
-async def get_config_raw():
+async def get_config_raw(request: Request):
+    """Raw config.yaml may embed secret-shaped values — password gate required."""
+    _require_token(request)
+    _require_password_authenticated_session(request)
     path = get_config_path()
     if not path.exists():
         return {"yaml": ""}
@@ -6306,7 +6341,9 @@ async def get_config_raw():
 
 
 @app.put("/api/config/raw")
-async def update_config_raw(body: RawConfigUpdate):
+async def update_config_raw(body: RawConfigUpdate, request: Request):
+    _require_token(request)
+    _require_password_authenticated_session(request)
     try:
         parsed = yaml.safe_load(body.yaml_text)
         if not isinstance(parsed, dict):

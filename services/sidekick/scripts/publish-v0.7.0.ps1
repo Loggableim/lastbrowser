@@ -54,23 +54,16 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host "✓ Repo set to public" -ForegroundColor Green
 
-# ── 6. Verify raw URLs ──
-$installUrl = "https://raw.githubusercontent.com/Loggableim/sidekick-agent/master/install.ps1"
-$uninstallUrl = "https://raw.githubusercontent.com/Loggableim/sidekick-agent/master/uninstall.ps1"
+# ── 6. Legacy irm|iex bootstrap is disabled (Daybreak) ──
+Write-Host "Legacy install.ps1 remote bootstrap is neutralized (Store/MSIX only)." -ForegroundColor Yellow
 
-$installOk = (Invoke-WebRequest -Uri $installUrl -UseBasicParsing -TimeoutSec 10).StatusCode -eq 200
-$uninstallOk = (Invoke-WebRequest -Uri $uninstallUrl -UseBasicParsing -TimeoutSec 10).StatusCode -eq 200
-
-if ($installOk) { Write-Host "✓ install.ps1 raw URL reachable" -ForegroundColor Green } else { Write-Error "install.ps1 not reachable" }
-if ($uninstallOk) { Write-Host "✓ uninstall.ps1 raw URL reachable" -ForegroundColor Green } else { Write-Error "uninstall.ps1 not reachable" }
-
-# ── 7. Final installer command ──
+# ── 7. Final distribution pointer ──
 Write-Host ""
 Write-Host "══════════════════════════════════════════════" -ForegroundColor Cyan
-Write-Host "  SIDEKICK v0.7.0 — VERIFIED AND PUBLIC" -ForegroundColor Cyan
+Write-Host "  LASTBROWSER — STORE / MSIX ONLY" -ForegroundColor Cyan
 Write-Host "══════════════════════════════════════════════" -ForegroundColor Cyan
 Write-Host ""
-Write-Host "  Install:  irm https://raw.githubusercontent.com/Loggableim/sidekick-agent/master/install.ps1 | iex" -ForegroundColor Green
-Write-Host "  Uninstall: .\uninstall.ps1 [-RemoveUserData]" -ForegroundColor Green
-Write-Host "  Repo:     https://github.com/Loggableim/sidekick-agent" -ForegroundColor Green
+Write-Host "  Install:  Microsoft Store / MSIX (legacy irm|iex disabled)" -ForegroundColor Green
+Write-Host "  Uninstall: .\uninstall.ps1 [-RemoveUserData] from a local checkout" -ForegroundColor Green
+Write-Host "  Repo:     https://github.com/Loggableim/lastbrowser" -ForegroundColor Green
 Write-Host ""

@@ -554,7 +554,33 @@ _HEARTBEAT_INTERVAL = 30  # seconds between parent activity heartbeats during de
 # time to finish; child_timeout_seconds (default 600s) is still the hard cap.
 _HEARTBEAT_STALE_CYCLES_IDLE = 15  # 15 * 30s = 450s idle between turns → stale
 _HEARTBEAT_STALE_CYCLES_IN_TOOL = 40  # 40 * 30s = 1200s stuck on same tool → stale
-DEFAULT_TOOLSETS = ["terminal", "file", "web"]
+# Default child toolsets intentionally omit ``terminal``. Untrusted / new
+# workspaces must not inherit a host shell by delegation alone — enable
+# ``delegation.allow_terminal: true`` (or SIDEKICK_DELEGATION_ALLOW_TERMINAL)
+# for an explicit trust path. Dangerous commands still fail closed without
+# an interactive approval surface.
+DEFAULT_TOOLSETS = ["file", "web"]
+
+
+def _is_terminal_delegation_trusted() -> bool:
+    """True only when the operator explicitly trusts terminal delegation."""
+    try:
+        cfg = _load_config().get("delegation", {}) or {}
+    except Exception:
+        cfg = {}
+    if is_truthy_value(cfg.get("allow_terminal"), default=False):
+        return True
+    return is_truthy_value(
+        os.environ.get("SIDEKICK_DELEGATION_ALLOW_TERMINAL"),
+        default=False,
+    )
+
+
+def _strip_terminal_unless_trusted(toolsets: List[str]) -> List[str]:
+    """Drop ``terminal`` unless the operator opted into trusted delegation."""
+    if _is_terminal_delegation_trusted():
+        return list(toolsets)
+    return [name for name in toolsets if name != "terminal"]
 
 
 # ---------------------------------------------------------------------------
@@ -1048,6 +1074,11 @@ def _build_child_agent(
         child_toolsets = _strip_blocked_tools(sorted(parent_toolsets))
     else:
         child_toolsets = _strip_blocked_tools(DEFAULT_TOOLSETS)
+
+    # Untrusted workspaces: never hand a host shell to a child by default /
+    # inheritance. Explicit operator trust (delegation.allow_terminal) is
+    # required before ``terminal`` may appear in the child toolset.
+    child_toolsets = _strip_terminal_unless_trusted(child_toolsets)
 
     # Orchestrators retain the 'delegation' toolset that _strip_blocked_tools
     # removed.  The re-add is unconditional on parent-toolset membership because
@@ -2891,11 +2922,12 @@ DELEGATE_TASK_SCHEMA = {
                 "items": {"type": "string"},
                 "description": (
                     "Toolsets to enable for this subagent. "
-                    "Default: inherits your enabled toolsets. "
+                    "Default: file+web only (no terminal). "
                     f"Available toolsets: {_TOOLSET_LIST_STR}. "
-                    "Common patterns: ['terminal', 'file'] for code work, "
-                    "['web'] for research, ['browser'] for web interaction, "
-                    "['terminal', 'file', 'web'] for full-stack tasks."
+                    "Terminal requires delegation.allow_terminal trust. "
+                    "Common patterns: ['file', 'web'] for research, "
+                    "['browser'] for web interaction, "
+                    "['terminal', 'file'] only on trusted workspaces."
                 ),
             },
             "tasks": {

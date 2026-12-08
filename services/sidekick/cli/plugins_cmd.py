@@ -122,8 +122,8 @@ def _resolve_git_url(identifier: str) -> str:
     - Full URL: ssh://git@github.com/owner/repo.git
     - Shorthand: owner/repo  →  https://github.com/owner/repo.git
 
-    NOTE: ``http://`` and ``file://`` schemes are accepted but will trigger a
-    security warning at install time.
+    NOTE: ``http://`` and ``file://`` schemes are rejected in production
+    install paths (HTTPS / git@ / ssh:// / owner/repo only).
     """
     # Already a URL
     if identifier.startswith(("https://", "http://", "git@", "ssh://", "file://")):
@@ -355,6 +355,13 @@ def _install_plugin_core(identifier: str, *, force: bool) -> tuple[Path, dict, s
     except ValueError as e:
         raise PluginOperationError(str(e)) from e
 
+    if git_url.startswith(("http://", "file://")):
+        scheme = git_url.split(":", 1)[0]
+        raise PluginOperationError(
+            f"Refusing insecure plugin URL scheme ({scheme}://). "
+            "Use https:// or git@ with a pinned ref."
+        )
+
     plugins_dir = _plugins_dir()
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -457,9 +464,10 @@ def cmd_install(
 
     if git_url.startswith(("http://", "file://")):
         console.print(
-            "[yellow]Warning:[/yellow] Using insecure/local URL scheme. "
-            "Consider using https:// or git@ for production installs.",
+            "[red]Error:[/red] Refusing insecure plugin URL scheme "
+            f"({git_url.split(':', 1)[0]}://). Use https:// or git@ with a pinned ref.",
         )
+        sys.exit(1)
 
     console.print(f"[dim]Cloning {git_url}...[/dim]")
 
@@ -1319,9 +1327,13 @@ def dashboard_install_plugin(
     try:
         git_url = _resolve_git_url(identifier)
         if git_url.startswith(("http://", "file://")):
-            warnings.append(
-                "Insecure URL scheme; prefer https:// or git@ for production installs.",
-            )
+            return {
+                "ok": False,
+                "error": (
+                    f"Refusing insecure plugin URL scheme "
+                    f"({git_url.split(':', 1)[0]}://). Use https:// or git@."
+                ),
+            }
     except ValueError:
         pass
 

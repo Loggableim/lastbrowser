@@ -193,3 +193,91 @@ def test_execute_code_sandbox_blocks_subprocess_and_os_system(tmp_path):
     assert completed.returncode == 0, completed.stderr
     assert "subprocess-blocked" in completed.stdout
     assert "system-blocked" in completed.stdout
+
+
+def test_env_reveal_requires_password_session(client, monkeypatch):
+    from cli import web_server
+
+    monkeypatch.setattr("web.api.auth.is_auth_enabled", lambda: False)
+    response = client.post(
+        "/api/env/reveal",
+        json={"key": "OPENAI_API_KEY"},
+        headers={
+            "Host": "127.0.0.1",
+            "X-Sidekick-Session-Token": web_server._SESSION_TOKEN,
+        },
+    )
+    assert response.status_code == 403
+    assert "password" in response.json()["detail"].lower()
+
+
+def test_env_reveal_rejects_token_only_when_password_enabled(client, monkeypatch):
+    from cli import web_server
+
+    monkeypatch.setattr("web.api.auth.is_auth_enabled", lambda: True)
+    monkeypatch.setattr("web.api.auth.verify_session", lambda _cookie: False)
+    response = client.post(
+        "/api/env/reveal",
+        json={"key": "OPENAI_API_KEY"},
+        headers={
+            "Host": "127.0.0.1",
+            "X-Sidekick-Session-Token": web_server._SESSION_TOKEN,
+        },
+    )
+    assert response.status_code == 401
+
+
+def test_delegate_default_toolsets_omit_terminal():
+    from tools.delegate_tool import DEFAULT_TOOLSETS, _strip_terminal_unless_trusted
+
+    assert "terminal" not in DEFAULT_TOOLSETS
+    assert _strip_terminal_unless_trusted(["terminal", "file", "web"]) == ["file", "web"]
+
+
+def test_delegate_terminal_requires_explicit_trust(monkeypatch):
+    from tools import delegate_tool
+
+    monkeypatch.delenv("SIDEKICK_DELEGATION_ALLOW_TERMINAL", raising=False)
+    monkeypatch.setattr(delegate_tool, "_load_config", lambda: {"delegation": {}})
+    assert delegate_tool._is_terminal_delegation_trusted() is False
+    monkeypatch.setenv("SIDEKICK_DELEGATION_ALLOW_TERMINAL", "1")
+    assert delegate_tool._is_terminal_delegation_trusted() is True
+    assert delegate_tool._strip_terminal_unless_trusted(["terminal", "file"]) == [
+        "terminal",
+        "file",
+    ]
+
+
+def test_plugin_install_rejects_http_and_file_schemes():
+    from cli.plugins_cmd import PluginOperationError, _install_plugin_core, dashboard_install_plugin
+
+    result = dashboard_install_plugin("http://evil.example/plugin.git", force=False, enable=False)
+    assert result["ok"] is False
+    assert "http" in result["error"].lower()
+
+    result_file = dashboard_install_plugin("file:///tmp/plugin", force=False, enable=False)
+    assert result_file["ok"] is False
+    assert "file" in result_file["error"].lower()
+
+    try:
+        _install_plugin_core("http://evil.example/plugin.git", force=False)
+        assert False, "expected PluginOperationError"
+    except PluginOperationError as exc:
+        assert "http" in str(exc).lower()
+
+
+def test_install_ps1_refuses_remote_bootstrap():
+    text = (Path(__file__).resolve().parents[1] / "install.ps1").read_text(encoding="utf-8")
+    assert "Microsoft Store / MSIX" in text
+    assert "astral.sh/uv/install.ps1" in text  # mentioned as refused
+    assert "exit 2" in text
+    assert "irm https://raw.githubusercontent.com" not in text or "disabled" in text.lower()
+
+
+def test_mermaid_uses_strict_security_level():
+    ui = (Path(__file__).resolve().parents[1] / "web" / "static" / "ui.js").read_text(
+        encoding="utf-8"
+    )
+    assert "securityLevel:'strict'" in ui or 'securityLevel:"strict"' in ui
+    assert "cdn.jsdelivr" not in ui
+    assert "/static/vendor/mermaid/mermaid.min.js" in ui

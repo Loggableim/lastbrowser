@@ -138,9 +138,15 @@ describe('desktop runtime packaging', () => {
     expect(prepareScript).toContain("'--no-index', '--find-links', wheelhouseDir");
     expect(prepareScript).toContain("import anthropic, requests, uvicorn, yaml");
     expect(prepareScript).toContain('yaml, PIL, psutil');
+    expect(prepareScript).toContain("'--only-binary=:all:'");
+    expect(prepareScript).toContain("'--require-hashes'");
+    expect(prepareScript).toContain('requirements-runtime.hashes.txt');
+    expect(prepareScript).toContain('--generate-hashes');
+    expect(prepareScript).toContain('verifyWindowsWheelhouse');
     const requirements = readFileSync(path.resolve(process.cwd(), 'scripts/requirements-runtime.txt'), 'utf8');
     expect(requirements).toContain('Pillow==12.3.0');
     expect(requirements).toContain('psutil==7.2.2');
+    expect(existsSync(path.resolve(process.cwd(), 'scripts/requirements-runtime.hashes.txt'))).toBe(true);
     expect(prepareScript).toContain("--no-build-isolation");
     expect(prepareScript).not.toContain('marker.packageVersion === desired.packageVersion');
     const sidekickPyproject = readFileSync(path.resolve(process.cwd(), '..', '..', 'services', 'sidekick', 'pyproject.toml'), 'utf8');

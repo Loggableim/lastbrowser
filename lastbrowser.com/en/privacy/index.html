@@ -87,6 +87,7 @@
     </p>
     <p style="margin-top:10px;">
       In the installed Windows version, you can set up encryption for selected Spaces. After setup, Lastbrowser stores the selected profiles in encrypted vaults. This feature requires WinFsp. Hardware-backed mode also requires TPM&nbsp;2.0.
+      Provider API keys and other local secrets can be protected at rest with the hybrid post-quantum suite <code>lb-pq-v1</code> (ML-KEM-768 + X25519, dual AEAD) in the local vault under <code>%APPDATA%\Lastbrowser\vault\</code>; TLS remains Chromium/Electron.
     </p>
   </div>
 

@@ -83,6 +83,15 @@ if (process.isMainFrame && isTrustedPreloadDocumentUrl(window.location.href)) co
     clearDeletedProfileData: (request: { profileId: string; spacePaths: string[] }) =>
       ipcRenderer.invoke('lastbrowser:browser:clearDeletedProfileData', request)
   },
+  vault: {
+    status: () => ipcRenderer.invoke('lastbrowser:vault:status'),
+    seal: (request: unknown) => ipcRenderer.invoke('lastbrowser:vault:seal', request),
+    unsealToCoreOnly: (request: unknown) => ipcRenderer.invoke('lastbrowser:vault:unseal_to_core_only', request),
+    useProviderKey: (request: unknown) => ipcRenderer.invoke('lastbrowser:vault:use_provider_key', request),
+    sealProviderKey: (request: unknown) => ipcRenderer.invoke('lastbrowser:vault:seal_provider_key', request),
+    migrationStatus: () => ipcRenderer.invoke('lastbrowser:vault:migration_status')
+    // get_raw_key intentionally omitted — forbidden capability
+  },
   sidekick: {
     onboardingStatus: () => ipcRenderer.invoke('lastbrowser:sidekick:onboardingStatus'),
     detectExistingInstall: () => ipcRenderer.invoke('lastbrowser:sidekick:detectExistingInstall'),

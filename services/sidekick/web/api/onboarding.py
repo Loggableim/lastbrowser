@@ -1058,6 +1058,9 @@ def apply_onboarding_setup(body: dict) -> dict:
     provider = str(body.get("provider") or "").strip().lower()
     model = str(body.get("model") or "").strip()
     api_key = str(body.get("api_key") or "").strip()
+    # LastBrowser PQ Vault Phase A: durable secrets live in LBV2; Sidekick may
+    # receive a one-shot api_key for process env plus an opaque vault_ref.
+    vault_ref = str(body.get("vault_ref") or "").strip()
     base_url = _normalize_base_url(str(body.get("base_url") or ""))
 
     if provider not in _SUPPORTED_PROVIDER_SETUPS:
@@ -1161,7 +1164,30 @@ def apply_onboarding_setup(body: dict) -> dict:
     _save_yaml_config(config_path, cfg)
 
     env_key = provider_meta["env_var"]
-    if api_key and env_key:
+    if vault_ref:
+        # Prefer vault-backed storage: record opaque ref, inject key only into
+        # process memory for this runtime, and clear any prior plaintext .env value.
+        if env_key:
+            try:
+                _write_env_file(env_path, {env_key: None})
+            except Exception:
+                logger.debug("Failed to clear plaintext provider env for vault_ref", exc_info=True)
+        refs_path = _get_active_profile_home() / "vault-refs.json"
+        try:
+            existing: dict = {}
+            if refs_path.is_file():
+                existing = json.loads(refs_path.read_text(encoding="utf-8") or "{}")
+                if not isinstance(existing, dict):
+                    existing = {}
+            existing[provider] = {
+                "vault_ref": vault_ref,
+                "env_var": env_key,
+                "updated_at": __import__("time").time(),
+            }
+            refs_path.write_text(json.dumps(existing, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        except Exception:
+            logger.exception("Failed to persist vault_ref for provider %s", provider)
+    elif api_key and env_key:
         _write_env_file(env_path, {env_key: api_key})
 
     # Reload the sidekick_cli provider/config cache so the next streaming call
@@ -1175,6 +1201,7 @@ def apply_onboarding_setup(body: dict) -> dict:
     # Belt-and-braces: set directly on os.environ AFTER _reload_dotenv so the
     # value survives even if _reload_dotenv cleared it (e.g. when _write_env_file
     # wrote to disk but the profile isolation tracking hasn't seen it yet).
+    # With vault_ref, Core injects the key for this process only — never via .env.
     if api_key and env_key:
         os.environ[env_key] = api_key
 

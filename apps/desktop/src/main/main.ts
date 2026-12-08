@@ -5,7 +5,7 @@ import { BrowserHistoryStorage } from './browser-history-storage.js';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, screen, shell, session, webContents, type MessageBoxOptions, type Session } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, safeStorage, screen, shell, session, webContents, type MessageBoxOptions, type Session } from 'electron';
 import { getChatCompletionNotification, shouldNotifyChatCompletion } from './chat-notifications.js';
 import { detachRequestKey, ensureDetachedPageReady, isGuestOwnedByRenderer, normalizeRestoredNavigationHistory, parseDetachTabPayload, prepareDetachedWebviewSource, PendingTabDetachRegistry, serializeNavigationHistory } from './window-tab-transfer.js';
 import { clearDeletedProfilePartitions } from './profile-partition-cleanup.js';
@@ -207,6 +207,7 @@ import { IndependentController, independentIpcRequest } from './independent-cont
 import { installSessionRequestPolicy } from './session-request-policy.js';
 import { independentApiRequest } from './sidekick-api.js';
 import { assertTrustedShellSender, captureTrustedShellSender } from './ipc-sender.js';
+import { CryptoCore, registerVaultIpc } from './crypto-core/index.js';
 import { requestScopedWebui } from './scoped-webui-request.js';
 import { isReservedAgentPartition } from './agent-execution-partition.js';
 import { capturePageDataUrl, normalizeCapturePageRect } from './capture-page.js';
@@ -555,6 +556,7 @@ type PasswordDestination = { profileId: string; epoch: number };
 let passwordDestinations = new WeakMap<Electron.WebContents, PasswordDestination>();
 let passwordHumanGuests = new WeakMap<Electron.WebContents, { guest: Electron.WebContents; targetSession: Electron.Session }>();
 const passwordVault = new PasswordVault(() => app.getPath('userData'));
+const cryptoCore = new CryptoCore(app.getPath('userData'), safeStorage);
 async function authorizePasswordAccess(): Promise<() => void> {
   const epoch = passwordAccessEpoch;
   const check = () => { if (passwordAccessEpoch !== epoch) throw new Error('Unlock LastBrowser before accessing passwords.'); };
@@ -906,19 +908,46 @@ function registerIpc(): void {
     return saved;
   });
   registerDefaultSidekickMigrationIpc(ipcMain, requireWebuiUrl);
+  registerVaultIpc(ipcMain, cryptoCore, {
+    assertTrusted: (event) => { captureTrustedShellSender(event, isTrustedShell)(); }
+  });
   ipcMain.handle('lastbrowser:sidekick:onboardingStatus', () => getOnboardingStatus(requireWebuiUrl()));
   ipcMain.handle('lastbrowser:sidekick:applyCloudSetup', async (event, request) => {
     const recheck = captureTrustedShellSender(event, isTrustedShell);
     if (!request || typeof request !== 'object' || Array.isArray(request)) throw new Error('Invalid setup request');
+    const apiKey = typeof request.apiKey === 'string' ? request.apiKey.trim() : '';
+    let vaultRef: string | undefined;
+    if (apiKey && typeof request.provider === 'string' && request.provider.trim()) {
+      try {
+        const sealed = await cryptoCore.sealProviderApiKey(request.provider, apiKey, {
+          baseUrl: typeof request.baseUrl === 'string' ? request.baseUrl.trim() || undefined : undefined
+        });
+        vaultRef = sealed.vaultRef;
+      } catch (error) {
+        console.warn('[vault] Failed to seal provider key into LBV2; continuing with Core injection only:', error);
+      }
+    }
     // Existing callers retain their route; the first-run activation explicitly binds its selected Space.
-    if (request.scopeSelection === undefined) return applyCloudSetup(requireWebuiUrl(), request);
+    if (request.scopeSelection === undefined) {
+      const result = await applyCloudSetup(requireWebuiUrl(), {
+        provider: String(request.provider || ''),
+        model: String(request.model || ''),
+        ...(apiKey ? { apiKey } : {}),
+        ...(vaultRef ? { vaultRef } : {}),
+        ...(typeof request.baseUrl === 'string' ? { baseUrl: request.baseUrl } : {}),
+        ...(request.confirmOverwrite === true ? { confirmOverwrite: true } : {})
+      });
+      recheck();
+      return result;
+    }
     const profile = await resolveSetupProfile(event, request.scopeSelection);
     recheck();
     if (typeof request.provider !== 'string' || !request.provider.trim() || typeof request.model !== 'string' || !request.model.trim())
       throw new Error('Select a provider and model before setup');
     const result = await requestWebui(requireWebuiUrl(), { method: 'POST', path: '/api/onboarding/setup', profile,
       body: { provider: request.provider, model: request.model,
-        ...(typeof request.apiKey === 'string' && request.apiKey.trim() ? { api_key: request.apiKey.trim() } : {}),
+        ...(apiKey ? { api_key: apiKey } : {}),
+        ...(vaultRef ? { vault_ref: vaultRef } : {}),
         ...(typeof request.baseUrl === 'string' && request.baseUrl.trim() ? { base_url: request.baseUrl.trim() } : {}),
         ...(request.confirmOverwrite === true ? { confirm_overwrite: true } : {}) } });
     recheck();

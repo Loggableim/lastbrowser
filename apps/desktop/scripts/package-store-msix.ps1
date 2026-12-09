@@ -8,9 +8,11 @@ param(
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$PublisherDisplayName,
     [string]$MakeAppxPath,
     [ValidateNotNullOrEmpty()][string]$ProductDisplayName = 'LastBrowser',
-    # Slim main package: engines live in the Related-Set optional MSIX instead.
+    # Default Store MSIX is slim (engines on-demand). Pass -IncludeLocalAiEngines for a fat package.
+    [switch]$IncludeLocalAiEngines,
     [switch]$OmitLocalAiEngines
 )
+$omitLocalAi = $OmitLocalAiEngines -or -not $IncludeLocalAiEngines
 
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'The Store MSIX must be packaged on Windows.' }
@@ -101,13 +103,13 @@ foreach ($unused in @('runtime', 'cryptomator-cli.exe')) {
     }
 }
 $resourcesRoot = Join-Path $source.FullName 'resources'
-if (-not $OmitLocalAiEngines) {
+if (-not $omitLocalAi) {
     & node (Join-Path $PSScriptRoot 'prepare-local-model-engines.mjs') --verify $resourcesRoot
     if ($LASTEXITCODE -ne 0) { throw 'The MSIX payload has an incomplete or invalid Local AI inventory.' }
 } else {
     $bundledEngines = Join-Path $resourcesRoot 'apps\desktop\runtime\local-ai'
     if (Test-Path -LiteralPath $bundledEngines) {
-        throw 'OmitLocalAiEngines was set but Local-AI engines are still present under resources.'
+        throw 'Slim Store MSIX still contains Local-AI engines under resources.'
     }
 }
 

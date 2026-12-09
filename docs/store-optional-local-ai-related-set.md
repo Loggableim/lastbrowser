@@ -1,70 +1,44 @@
-# Store Optional Package: Local-AI Related Set
+# Store Local-AI size: slim main + on-demand engines
 
-## Goal
+## Active path (2026-12-09)
 
-Keep the main LastBrowser Store MSIX slim by shipping pinned Local-AI engines
-(~278 MB unpacked) in a Related-Set optional package that users install on demand
-from the Microsoft Store after consent.
+Engage Center / Optional Packages allowlisting is **blocked for this MSA**
+(Login Engage Center / workspace access does not complete). Do not block Store
+shipping on Related Sets.
 
-## Permission gate
-
-Optional packages / Related Sets with executable code require Microsoft allowlisting.
-
-- Ticket draft: `%USERPROFILE%\Documents\lastbrowser-release-artifacts\0.1.64\optional-packages-support-ticket.txt`
-- Product: LastBrowser · Store ID `9NJX1T2KXDM3` · Identity `CIDAPPS.LastBrowserBeta`
-- Optional package identity (planned): `CIDAPPS.LastBrowserBeta.LocalAiEngines`
-- Durable add-on product ID: `LocalAiEngines` · Store ID: **`9PK7QM344RPV`**
-- Support entry: Partner Center → KI-Assistent → Support ticket / [aka.ms/storedevsupport](https://aka.ms/storedevsupport)
-
-Do not upload the optional package until Partner Center shows Durable add-on
-**Enable package upload** / a Packages section for this add-on (not present as of 2026-12-09).
-
-## Build commands
-
-Main slim payload (no bundled engines):
+**Ship a slim main MSIX** (~278 MB Local-AI engines **not** bundled). First Local-AI
+use downloads pinned engines via existing `prepare_engine()` (GitHub allowlist +
+SHA-256 + VC++ CRT) into `%APPDATA%\...\local-ai\cache\engines\` after the same
+consent already used for model downloads.
 
 ```powershell
-npm --workspace apps/desktop run package:store:payload -- `
-  -OutputDirectory <new-dir> -OmitLocalAiEngines
-# or
-npm --workspace apps/desktop run package:store:payload:slim -- -OutputDirectory <new-dir>
-```
-
-Slim main MSIX:
-
-```powershell
+# Slim is the default for package:store:payload / package:store:msix
+npm --workspace apps/desktop run package:store:payload -- -OutputDirectory <new-dir>
 npm --workspace apps/desktop run package:store:msix -- `
-  -AppDirectory <win-unpacked> `
-  -OutputPath <new.msix> `
+  -AppDirectory <win-unpacked> -OutputPath <new-slim.msix> `
   -IdentityName CIDAPPS.LastBrowserBeta `
   -Publisher "CN=7598CF2E-94F5-4D58-A272-1FEC251CA86E" `
-  -PublisherDisplayName CIDAPPS `
-  -OmitLocalAiEngines
-```
-
-Optional Local-AI MSIX (engines still staged under `apps/desktop/runtime/local-ai`):
-
-```powershell
-npm --workspace apps/desktop run package:store:local-ai-optional -- `
-  -OutputPath <new-local-ai.msix> `
-  -MainIdentityName CIDAPPS.LastBrowserBeta `
-  -OptionalIdentityName CIDAPPS.LastBrowserBeta.LocalAiEngines `
-  -Publisher "CN=7598CF2E-94F5-4D58-A272-1FEC251CA86E" `
   -PublisherDisplayName CIDAPPS
+
+# Fat offline payload only if explicitly needed:
+npm --workspace apps/desktop run package:store:payload:full -- -OutputDirectory <new-dir>
 ```
 
-## Runtime resolution
+Runtime resolution order ([`store_engines.py`](../services/sidekick/runtime/local_ai/store_engines.py)):
 
-1. Packaged engines under `resources/apps/desktop/runtime/local-ai/...` (legacy full builds)
-2. Optional package `InstallLocation` via `LASTBROWSER_LOCAL_AI_OPTIONAL_ROOT`
-3. User cache download via `prepare_engine` (non-Store / fallback)
+1. Bundled `resources/apps/desktop/runtime/local-ai/...` (fat builds)
+2. Optional package `LASTBROWSER_LOCAL_AI_OPTIONAL_ROOT` (parked Related-Set)
+3. User cache via `prepare_engine`
 
-Electron discovers the optional package with `Get-AppxPackage` and injects the
-env var before spawning Sidekick (`apps/desktop/src/main/local-ai-optional-package.ts`).
+## Parked: Related-Set Optional Package
 
-## After allowlist
+Scaffolding remains for when Microsoft allowlists Optional Packages:
 
-1. Create a free Durable add-on with package upload enabled.
-2. Upload the optional Local-AI MSIX; record the add-on Store ID.
-3. Wire `StoreContext.RequestDownloadAndInstallStorePackagesAsync` for in-app install.
-4. Ship slim main + optional package as a Related Set on the next Store line (not blocking 0.1.64 certification).
+- Optional identity: `CIDAPPS.LastBrowserBeta.LocalAiEngines`
+- Durable add-on: product ID `LocalAiEngines` · Store ID **`9PK7QM344RPV`**
+- Build: `npm --workspace apps/desktop run package:store:local-ai-optional -- ...`
+- Ticket draft: `%USERPROFILE%\Documents\lastbrowser-release-artifacts\0.1.64\optional-packages-support-ticket.txt`
+- MSA support URL (often broken):  
+  `https://engagecenter.microsoft.com/f8cdef31-a31e-4b4a-93e4-5f571e91255a/#view/Microsoft_AzureCXP_EngageHub/EngageHubMenu.MenuView/targetExperience/sfb/sapId/bc9d4067-7218-61b9-1d2c-68ae591acf9d`
+
+Do not upload an optional engine MSIX until Partner Center shows **Enable package upload**.

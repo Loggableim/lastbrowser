@@ -32,8 +32,10 @@
     "package:win:publish": "npm run prepare:python && npm run prepare:space-runtime && npm run verify:local-ai && npm run build:installer-assets && npm run build && electron-builder --win nsis portable --publish never",
     "package:store:payload": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/build-store-payload.ps1",
     "package:store:payload:slim": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/build-store-payload.ps1 -OmitLocalAiEngines",
+    "package:store:payload:full": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/build-store-payload.ps1 -IncludeLocalAiEngines",
     "package:store:msix": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/package-store-msix.ps1",
     "package:store:msix:slim": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/package-store-msix.ps1 -OmitLocalAiEngines",
+    "package:store:msix:full": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/package-store-msix.ps1 -IncludeLocalAiEngines",
     "package:store:local-ai-optional": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/package-store-local-ai-optional-msix.ps1",
     "package:linux": "node scripts/linux-release-checksums.mjs --check-key && npm run prepare:python && node scripts/stage-opencode-client.mjs && npm run build && electron-builder --linux tar.gz AppImage --config.electronVersion=45.2.1+wvcus --config.electronDownload.mirror=https://github.com/castlabs/electron-releases/releases/download/ && node scripts/fix-linux-apprun.mjs && node scripts/stage-linux-fuse-launcher.mjs && node scripts/linux-release-checksums.mjs release"
   },

@@ -4,9 +4,13 @@ param(
     [string]$ElectronArchive,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ElectronArchiveSha256,
     [switch]$VmpSign,
-    # Slim Store main package: Local-AI engines ship in a Related-Set optional MSIX.
+    # Default Store payload is slim: engines download on first Local-AI use (prepare_engine).
+    # Pass -IncludeLocalAiEngines only for a fat offline payload. Related-Set optional MSIX is parked (Engage/MSA blocked).
+    [switch]$IncludeLocalAiEngines,
+    # Backward-compatible alias for slim (now the default when IncludeLocalAiEngines is off).
     [switch]$OmitLocalAiEngines
 )
+$omitLocalAi = $OmitLocalAiEngines -or -not $IncludeLocalAiEngines
 
 $ErrorActionPreference = 'Stop'
 $appDirectory = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -47,7 +51,7 @@ try {
     $openCodeStaged = Test-Path -LiteralPath $openCodeSource -PathType Leaf
     & node 'scripts/verify-staged-opencode.mjs' $openCodeSource
     if ($LASTEXITCODE -ne 0) { throw 'The staged OpenCode client failed integrity verification.' }
-    if (-not $OmitLocalAiEngines) {
+    if (-not $omitLocalAi) {
         & node scripts/prepare-local-model-engines.mjs --verify $repoDirectory
         if ($LASTEXITCODE -ne 0) { throw 'The staged Local AI engine inventory is incomplete or invalid.' }
     } else {
@@ -55,7 +59,7 @@ try {
             -not ($_.from -eq 'runtime/local-ai' -or $_.to -eq 'apps/desktop/runtime/local-ai')
         })
         $config | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $configPath -Encoding utf8
-        Write-Output 'OmitLocalAiEngines: Local-AI extraResources removed from Store payload config.'
+        Write-Output 'Store slim payload: Local-AI engines omitted (on-demand prepare_engine).'
     }
     foreach ($step in @('prepare:python', 'prepare:space-runtime', 'build')) {
         & npm.cmd run $step
@@ -68,15 +72,15 @@ try {
     & node 'scripts/verify-staged-opencode.mjs' $openCodePackaged
     if ($LASTEXITCODE -ne 0) { throw 'The packaged OpenCode client failed integrity verification.' }
     $packagedResources = Join-Path $output 'win-unpacked/resources'
-    if (-not $OmitLocalAiEngines) {
+    if (-not $omitLocalAi) {
         & node scripts/prepare-local-model-engines.mjs --verify $packagedResources
         if ($LASTEXITCODE -ne 0) { throw 'The packaged Local AI engine inventory is incomplete or invalid.' }
     } else {
         $bundledEngines = Join-Path $packagedResources 'apps\desktop\runtime\local-ai'
         if (Test-Path -LiteralPath $bundledEngines) {
-            throw 'OmitLocalAiEngines was set but Local-AI engines are still present in the Store payload.'
+            throw 'Store slim payload still contains Local-AI engines under resources.'
         }
-        Write-Output 'OmitLocalAiEngines: Store payload verified without bundled Local-AI engines.'
+        Write-Output 'Store slim payload verified without bundled Local-AI engines.'
     }
     if ($VmpSign) {
         # Electron Builder skips afterSign for this unsigned Windows payload.

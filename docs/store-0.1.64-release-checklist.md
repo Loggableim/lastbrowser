@@ -17,19 +17,18 @@
 
 ## Packaging status (local)
 
-1. [x] Pinned Local-AI engines verified (`llama-cpp-b11429`, `sd-cpp-964`).
-2. [x] Space runtime staged; Python 3.12 wheelhouse + hash lock on `7d789e77`.
-3. [x] Unsigned Store MSIX built:
+1. [x] Fat unsigned Store MSIX built (engines bundled) — keep as reference only:
    - File: `%USERPROFILE%\Documents\lastbrowser-release-artifacts\0.1.64\LastBrowser-0.1.64-store.msix`
-   - Package version: `1.1.64.0`
-   - Identity: `CIDAPPS.LastBrowserBeta` / `CN=7598CF2E-94F5-4D58-A272-1FEC251CA86E` / CIDAPPS / LastBrowser Beta
    - SHA-256: `F46AFC57CFCAC204D8CCE1E008FCF4636CA09D4F421E27C280BD4BC652ADC799`
+2. [x] Space runtime staged; Python 3.12 wheelhouse + hash lock on `7d789e77`.
+3. [ ] **Rebuild slim Store MSIX** (default `package:store:payload` / `package:store:msix`; no Local-AI engines; ~278 MB smaller). First Local-AI use uses `prepare_engine`.
 4. [x] `npm run verify:store` → 37 PASS, 0 FAIL, 1 WARN (screenshot content provisional).
 5. [x] Partner Center **Submission 4** draft created (Packages page open for upload).
+6. [x] Optional Packages / Engage Center: **parked** (MSA login/workspace broken). Durable add-on `LocalAiEngines` / `9PK7QM344RPV` reserved; Related-Set upload waits. See `docs/store-optional-local-ai-related-set.md`.
 
 ## Still manual / gated
 
-1. Drop `LastBrowser-0.1.64-store.msix` into Submission 4 → **Pakete**, then Save. (Browser automation cannot attach local files.)
+1. Build and drop the **slim** `LastBrowser-0.1.64-store.msix` into Submission 4 → **Pakete**, then Save. (Replace the fat package if already attached.)
 2. Do **not** click **Zur Zertifizierung übermitteln** until a Daybreak rescan of this commit is accepted.
 3. Deploy `lastbrowser.com` from this commit so the four posts and the changelog entry are the public pages.
 

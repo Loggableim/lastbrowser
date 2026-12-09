@@ -17,7 +17,7 @@ The project adheres to [Semantic Versioning](https://semver.org/).
 ### Store
 - App version `0.1.64` maps to MSIX `1.1.64.0`.
 - Pinned Local-AI engines are staged; the unsigned Store MSIX is built. Partner Center upload and certification remain separate steps.
-- Slim Store packaging path prepared for a Related-Set Optional Package (`CIDAPPS.LastBrowserBeta.LocalAiEngines`): `package:store:payload` / `package:store:msix` accept `-OmitLocalAiEngines`, and `package:store:local-ai-optional` builds the engine MSIX. Runtime resolves engines from the optional package InstallLocation via `LASTBROWSER_LOCAL_AI_OPTIONAL_ROOT`. Store upload still waits on Microsoft Optional Packages allowlisting (see `docs/store-optional-local-ai-related-set.md`).
+- Store packaging defaults to a **slim** main MSIX without bundled Local-AI engines (~278 MB); first Local-AI use downloads pinned engines via `prepare_engine`. Fat builds need `-IncludeLocalAiEngines`. Related-Set Optional Package scaffolding stays parked while Engage Center MSA support access is blocked (`docs/store-optional-local-ai-related-set.md`).
 
 ---
 

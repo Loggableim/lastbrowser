@@ -7,7 +7,9 @@ param(
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Publisher,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$PublisherDisplayName,
     [string]$MakeAppxPath,
-    [ValidateNotNullOrEmpty()][string]$ProductDisplayName = 'LastBrowser'
+    [ValidateNotNullOrEmpty()][string]$ProductDisplayName = 'LastBrowser',
+    # Slim main package: engines live in the Related-Set optional MSIX instead.
+    [switch]$OmitLocalAiEngines
 )
 
 $ErrorActionPreference = 'Stop'
@@ -98,8 +100,16 @@ foreach ($unused in @('runtime', 'cryptomator-cli.exe')) {
         throw "The MSIX must use the pinned Microsoft JDK without the unused Cryptomator launcher or embedded Java: $unused"
     }
 }
-& node (Join-Path $PSScriptRoot 'prepare-local-model-engines.mjs') --verify (Join-Path $source.FullName 'resources')
-if ($LASTEXITCODE -ne 0) { throw 'The MSIX payload has an incomplete or invalid Local AI inventory.' }
+$resourcesRoot = Join-Path $source.FullName 'resources'
+if (-not $OmitLocalAiEngines) {
+    & node (Join-Path $PSScriptRoot 'prepare-local-model-engines.mjs') --verify $resourcesRoot
+    if ($LASTEXITCODE -ne 0) { throw 'The MSIX payload has an incomplete or invalid Local AI inventory.' }
+} else {
+    $bundledEngines = Join-Path $resourcesRoot 'apps\desktop\runtime\local-ai'
+    if (Test-Path -LiteralPath $bundledEngines) {
+        throw 'OmitLocalAiEngines was set but Local-AI engines are still present under resources.'
+    }
+}
 
 $readArchiveManifest = @'
 const { createRequire } = require('node:module');

@@ -8,6 +8,7 @@ import { app } from 'electron';
 import { formatCdpUrl, isCdpEnabled, resolveCdpPort } from './cdp.js';
 import { withAbortTimeout } from './bounded-request.js';
 import { recoverHungSidekickPort, systemPortRecoveryDeps, type PortRecoveryOutcome } from './sidekick-port-recovery.js';
+import { applyLocalAiOptionalRootEnv, resolveLocalAiOptionalPackageRoot } from './local-ai-optional-package.js';
 
 export type ServiceLayout = {
   resourcesDir: string;
@@ -197,11 +198,15 @@ export function resolveOpenCodeClientPath(layout: Pick<ServiceLayout, 'sidekickD
   return candidates.find(candidate => existsSync(candidate));
 }
 
-export function buildSidecarEnvironment(layout: ServiceLayout, webuiPort: number): NodeJS.ProcessEnv {
+export function buildSidecarEnvironment(
+  layout: ServiceLayout,
+  webuiPort: number,
+  options?: { localAiOptionalRoot?: string | null }
+): NodeJS.ProcessEnv {
   const webuiPortValue = String(webuiPort);
   const webuiBaseUrl = `http://127.0.0.1:${webuiPortValue}`;
   const stateDirectory = getSidecarStateDirectory(layout);
-  const env: NodeJS.ProcessEnv = {
+  const env: NodeJS.ProcessEnv = applyLocalAiOptionalRootEnv({
     ...process.env,
     LASTBROWSER_HOME: layout.runtimeDir,
     LASTBROWSER_WEBUI_AGENT_DIR: layout.sidekickDir,
@@ -237,7 +242,7 @@ export function buildSidecarEnvironment(layout: ServiceLayout, webuiPort: number
     PYTHONPATH: process.env.PYTHONPATH
       ? `${layout.sidekickDir}${path.delimiter}${process.env.PYTHONPATH}`
       : layout.sidekickDir
-  };
+  }, options?.localAiOptionalRoot);
   const openCodePlatform = layout.pythonExe.toLowerCase().endsWith('.exe') ? 'win32' : process.platform;
   const bundledOpenCode = resolveOpenCodeClientPath(layout, openCodePlatform);
   if (bundledOpenCode) {
@@ -497,6 +502,7 @@ export class SidecarServices {
   private announcedRuntimeGeneration: string | null = null;
   private runtimeReadyListener: ((generation: string) => void) | null = null;
   private lastForcedRestartAt = 0;
+  private localAiOptionalRoot: string | null = null;
 
   onRuntimeReady(listener: (generation: string) => void): void {
     this.runtimeReadyListener = listener;
@@ -535,6 +541,16 @@ export class SidecarServices {
     return { ...this.status };
   }
 
+  private async refreshLocalAiOptionalRoot(): Promise<void> {
+    this.localAiOptionalRoot = await resolveLocalAiOptionalPackageRoot();
+  }
+
+  private sidecarEnvironment(webuiPort: number): NodeJS.ProcessEnv {
+    return buildSidecarEnvironment(this.layout, webuiPort, {
+      localAiOptionalRoot: this.localAiOptionalRoot
+    });
+  }
+
   getGatewayStatus(): GatewayStatus {
     return { ...this.gatewayStatus };
   }
@@ -546,7 +562,7 @@ export class SidecarServices {
 
     const port = this.status.port || this.preferredWebuiPort;
     const env: NodeJS.ProcessEnv = {
-      ...buildSidecarEnvironment(this.layout, port),
+      ...this.sidecarEnvironment(port),
       SIDEKICK_NONINTERACTIVE: '1',
       PYTHONUNBUFFERED: '1'
     };
@@ -643,7 +659,7 @@ export class SidecarServices {
     return new Promise((resolve) => {
       const port = this.status.port || this.preferredWebuiPort;
       const env: NodeJS.ProcessEnv = {
-        ...buildSidecarEnvironment(this.layout, port),
+        ...this.sidecarEnvironment(port),
         SIDEKICK_NONINTERACTIVE: '1',
         PYTHONUNBUFFERED: '1'
       };
@@ -755,8 +771,9 @@ export class SidecarServices {
     }
 
     if (this.migrationStop) return this.getStatus();
+    await this.refreshLocalAiOptionalRoot();
     const webuiUrl = `http://127.0.0.1:${webuiPort}`;
-    const env = buildSidecarEnvironment(this.layout, webuiPort);
+    const env = this.sidecarEnvironment(webuiPort);
     this.status = { ...this.status, webuiUrl, port: webuiPort, webuiHealth: 'checking', lastError: null, runtimeGeneration: randomUUID() };
     env.LASTBROWSER_RUNTIME_GENERATION = this.status.runtimeGeneration || '';
 

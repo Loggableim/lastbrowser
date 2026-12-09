@@ -77,11 +77,38 @@ def verify_engine(directory, engine, *, require_crt=False):
     return directory / binary.relative_path
 
 
+def optional_package_roots():
+    """Install locations for Related-Set Local-AI optional packages.
+
+    Electron sets LASTBROWSER_LOCAL_AI_OPTIONAL_ROOT to the optional package
+    InstallLocation when the Store package is present. Multiple roots may be
+    separated with os.pathsep for tests or sideload overlays.
+    """
+    raw = os.environ.get('LASTBROWSER_LOCAL_AI_OPTIONAL_ROOT', '')
+    if not isinstance(raw, str) or not raw.strip():
+        return ()
+    roots = []
+    for part in raw.split(os.pathsep):
+        candidate = part.strip()
+        if not candidate:
+            continue
+        path = Path(candidate)
+        if path.is_dir():
+            roots.append(path)
+    return tuple(roots)
+
+
 def engine_directory(root, repository, engine):
-    packaged = Path(repository) / engine['manifestObject'].package_relative_dir
+    relative = engine['manifestObject'].package_relative_dir
+    packaged = Path(repository) / relative
     if packaged.is_dir():
         verify_engine(packaged, engine)
         return packaged
+    for optional_root in optional_package_roots():
+        optional = optional_root / relative
+        if optional.is_dir():
+            verify_engine(optional, engine, require_crt=True)
+            return optional
     cached = Path(root) / 'engines' / engine['id']
     if cached.is_dir() and (cached / '.inventory-verified').is_file():
         verify_engine(cached, engine, require_crt=True)

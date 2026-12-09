@@ -51,6 +51,27 @@ def test_downloaded_windows_engine_contains_verified_crt(tmp_path, monkeypatch):
         store_engines.engine_directory(root, tmp_path/'repo', engine)
 
 
+def test_engine_directory_prefers_optional_package_root(tmp_path, monkeypatch):
+    binary = b'optional packaged engine'
+    relative = 'apps/desktop/runtime/local-ai/fixture'
+    optional_root = tmp_path / 'optional'
+    packaged = optional_root / relative
+    packaged.mkdir(parents=True)
+    (packaged / 'llama-server.exe').write_bytes(binary)
+    engine = {
+        'id': 'fixture',
+        'manifestObject': SimpleNamespace(
+            os='win32',
+            package_relative_dir=relative,
+            files=[fact('llama-server.exe', binary, 'binary')],
+        ),
+    }
+    monkeypatch.setenv('LASTBROWSER_LOCAL_AI_OPTIONAL_ROOT', str(optional_root))
+    root = tmp_path / 'cache'
+    root.mkdir()
+    assert store_engines.engine_directory(root, tmp_path / 'repo', engine) == packaged
+
+
 def test_rejects_modified_crt_archive_without_publishing_files(tmp_path, monkeypatch):
     content = b'fixture dependency'
     original = zipped({'Contents/vcruntime140.dll': content})

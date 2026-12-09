@@ -1,12 +1,12 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="de">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Tech-Magazin &amp; Engineering Blog – Lastbrowser</title>
-<meta name="description" content="Tiefe technische Einblicke in die Architektur von Lastbrowser: ConPTY Terminal, Local-First KI, Castlabs Widevine DRM L3 und Web-Sicherheit.">
-<meta property="og:title" content="Lastbrowser Tech-Magazin">
-<meta property="og:description" content="Engineering-Artikel über ConPTY, Local-First AI und Castlabs Widevine DRM.">
+<title>Tech-Magazin &amp; Engineering Blog – LastBrowser</title>
+<meta name="description" content="Tiefe technische Einblicke in die Architektur von LastBrowser: ConPTY Terminal, Local-first KI, Castlabs Widevine DRM L3 und Web-Sicherheit.">
+<meta property="og:title" content="LastBrowser Tech-Magazin">
+<meta property="og:description" content="Engineering-Artikel über ConPTY, Local-first AI und Castlabs Widevine DRM.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://lastbrowser.com/blog/">
 <meta property="og:image" content="https://lastbrowser.com/assets/logos/lastbrowser-logo-primary-dark-card.png">
@@ -18,20 +18,21 @@
 
 <link rel="preload" href="/assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/assets/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/css/main.css">
-<link rel="stylesheet" href="/assets/css/components.css">
-<link rel="stylesheet" href="/assets/css/comparison.css">
-<link rel="stylesheet" href="/assets/css/docs.css">
-<script src="/assets/js/theme.js"></script>
+<link rel="stylesheet" href="/assets/css/main.css?v=20261024a">
+<link rel="stylesheet" href="/assets/css/components.css?v=20261024a">
+<link rel="stylesheet" href="/assets/css/comparison.css?v=20261024a">
+<link rel="stylesheet" href="/assets/css/docs.css?v=20261024a">
+<link rel="stylesheet" href="/assets/css/blog.css?v=20261024a">
+<script src="/assets/js/theme.js?v=20261024a"></script>
 </head>
-<body>
+<body class="blog-page">
 <a href="#main" class="skip-link">Zum Inhalt springen</a>
 
-<nav>
+<nav class="site-nav" aria-label="Hauptnavigation">
   <div class="container inner">
     <a href="/" class="logo">
-      <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="40" height="40">
-      <div><strong>Lastbrowser</strong><span>Tech-Magazin</span></div>
+      <img src="/assets/app-icons/nav-icon.ico" alt="LastBrowser" width="40" height="40">
+      <div><strong>LastBrowser</strong><span>Tech-Magazin</span></div>
     </a>
     <div class="nav-links">
       <a href="/features/">Features</a>
@@ -40,155 +41,508 @@
       <a href="/hub/">MCP Hub</a>
       <a href="/docs/">Dokumentation</a>
       <a href="/enterprise/">Enterprise</a>
-      <a href="/download/">Download</a>
     </div>
     <div class="nav-actions">
       <div class="lang-picker">
-        <button class="lang-btn" aria-label="Sprache wählen">🇩🇪 DE ▾</button>
+        <button class="lang-btn" aria-haspopup="true" aria-label="Sprache wählen">🇩🇪 DE ▾</button>
         <div class="lang-menu">
           <a href="/blog/" class="active" data-lang="de">🇩🇪 Deutsch</a>
           <a href="/en/blog/" data-lang="en">🇬🇧 English</a>
-          <a href="/es/blog/" data-lang="es">🇪🇸 Español</a>
-          <a href="/fr/blog/" data-lang="fr">🇫🇷 Français</a>
-          <a href="/it/blog/" data-lang="it">🇮🇹 Italiano</a>
-          <a href="/pt/blog/" data-lang="pt">🇵🇹 Português</a>
-          <a href="/ja/blog/" data-lang="ja">🇯🇵 日本語</a>
+          <a href="/es/" data-lang="es">🇪🇸 Español</a>
+          <a href="/fr/" data-lang="fr">🇫🇷 Français</a>
+          <a href="/it/" data-lang="it">🇮🇹 Italiano</a>
+          <a href="/pt/" data-lang="pt">🇵🇹 Português</a>
+          <a href="/ja/" data-lang="ja">🇯🇵 日本語</a>
         </div>
       </div>
       <button class="theme-toggle" onclick="toggleTheme()" aria-label="Design umschalten">☀️</button>
-      <a href="/download/" class="btn btn-primary btn-sm">Download</a>
-      <button class="mobile-toggle" aria-label="Menü öffnen">☰</button>
+      <a href="/download/" class="btn nav-download btn-primary btn-sm">Download</a>
+      <button class="mobile-toggle" aria-controls="mobile-drawer" aria-expanded="false" aria-label="Menü öffnen">☰</button>
     </div>
   </div>
 </nav>
 
-<div class="mobile-drawer">
-  <a href="/features/">Features</a>
-  <a href="/spaces/">Spaces</a>
-  <a href="/docs/terminal/">Terminal</a>
-  <a href="/hub/">MCP Hub</a>
-  <a href="/docs/">Dokumentation</a>
-  <a href="/enterprise/">Enterprise</a>
-  <a href="/download/">Download</a>
-  <a href="/imprint/">Impressum</a>
+<div class="mobile-drawer" id="mobile-drawer" hidden>
+  <nav aria-label="Mobile Navigation">
+    <a href="/features/">Features</a>
+    <a href="/spaces/">Spaces</a>
+    <a href="/docs/terminal/">Terminal</a>
+    <a href="/hub/">MCP Hub</a>
+    <a href="/docs/">Dokumentation</a>
+    <a href="/enterprise/">Enterprise</a>
+    <a href="/imprint/">Impressum</a>
+    <a href="/download/" class="btn btn-primary drawer-download">Download</a>
+  </nav>
+    <div class="drawer-langs">
+      <a href="/blog/" data-lang="de" aria-current="true">🇩🇪 Deutsch</a>
+      <a href="/en/blog/" data-lang="en">🇬🇧 English</a>
+      <a href="/es/" data-lang="es">🇪🇸 Español</a>
+      <a href="/fr/" data-lang="fr">🇫🇷 Français</a>
+      <a href="/it/" data-lang="it">🇮🇹 Italiano</a>
+      <a href="/pt/" data-lang="pt">🇵🇹 Português</a>
+      <a href="/ja/" data-lang="ja">🇯🇵 日本語</a>
+    </div>
 </div>
 
 <main id="main" class="container" style="padding: 60px 0 80px;">
   <div class="section-header">
-    <div class="pill-badge">Engineering Deep-Dives</div>
-    <h1>Lastbrowser <span class="grad">Tech-Magazin</span></h1>
-    <p>Hintergründe zu Architektur-Entscheidungen, Performance-Tuning und Datenschutz-Mechanismen.</p>
+    <div class="pill-badge">Blog</div>
+    <h1>LastBrowser <span class="grad">Blog</span></h1>
+    <p>News und Updates zum Browser, jeden Donnerstag ein Feature im Detail und Hintergründe zu Architektur, Datenschutz und lokaler KI.</p>
   </div>
 
-  <div class="blog-grid">
-    <a href="/blog/daybreak-loopback-0-1-64/" class="blog-card" style="text-decoration:none;color:inherit;">
-      <article class="blog-card-body">
-        <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">0.1.64 · Paket 1</span>
-        <h3>Loopback-Isolation — ein Tab ist kein Operator</h3>
-        <p>Host-Allowlist, kein SPA-Bearer, WebSocket-Gates und Partitionen, die der Main-Prozess vergibt.</p>
-        <div class="blog-meta"><span>📅 8. Dezember 2026</span><span>·</span><span>⏱️ 8 Min.</span></div>
-      </article>
-    </a>
-    <a href="/blog/daybreak-secrets-0-1-64/" class="blog-card" style="text-decoration:none;color:inherit;">
-      <article class="blog-card-body">
-        <span class="badge badge-purple" style="align-self:flex-start;margin-bottom:12px;">0.1.64 · Paket 2</span>
-        <h3>Secrets at rest — Mail-Fernet, Vault fail-closed, keine Klartext-APIs</h3>
-        <p>Space-mail.json speichert Passwörter als Fernet. Onboarding stoppt, wenn das Siegeln fehlschlägt.</p>
-        <div class="blog-meta"><span>📅 8. Dezember 2026</span><span>·</span><span>⏱️ 7 Min.</span></div>
-      </article>
-    </a>
-    <a href="/blog/daybreak-agent-0-1-64/" class="blog-card" style="text-decoration:none;color:inherit;">
-      <article class="blog-card-body">
-        <span class="badge badge-green" style="align-self:flex-start;margin-bottom:12px;">0.1.64 · Paket 3</span>
-        <h3>Agent-Autorität — Grants, Extensions und ACP bleiben sitzungsgebunden</h3>
-        <p>MCP-Freigaben, keine Browser-Extensions in der Agent-Partition, opaque ACP-IDs, gepinnter OpenCode-Digest.</p>
-        <div class="blog-meta"><span>📅 8. Dezember 2026</span><span>·</span><span>⏱️ 8 Min.</span></div>
-      </article>
-    </a>
-    <a href="/blog/daybreak-updates-0-1-64/" class="blog-card" style="text-decoration:none;color:inherit;">
-      <article class="blog-card-body">
-        <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">0.1.64 · Paket 4</span>
-        <h3>Updates und Lieferkette — GPG, Hash-Lock, CRX3, Webhook-Replay</h3>
-        <p>Linux-Updates prüfen die gepinnte Signatur. Der Release-Job schreibt die Hash-Lock nicht neu.</p>
-        <div class="blog-meta"><span>📅 8. Dezember 2026</span><span>·</span><span>⏱️ 9 Min.</span></div>
-      </article>
-    </a>
-    <!-- Featured: PQ Vault 0.1.63 -->
-    <a href="/blog/post-quantum-vault-0-1-63/" class="blog-card" style="text-decoration:none;color:inherit;">
-      <article class="blog-card-body">
-        <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Privacy &amp; Security</span>
-        <h3>Post-Quantum at rest — Vault-Crypto und Daybreak-Härtung in 0.1.63</h3>
-        <p>
-          Warum Lastbrowser PQ-Arbeit in lokale Secrets steckt (nicht in eigenen TLS-Stack), wie Suite <code>lb-pq-v1</code> ML-KEM-768 + X25519 mit Dual-AEAD kombiniert, und welche Critical/High-Daybreak-Patches im Store-Kandidaten landen.
-        </p>
-        <div class="blog-meta">
-          <span>📅 8. Dezember 2026</span>
-          <span>·</span>
-          <span>⏱️ 18 Min. Lesezeit</span>
-        </div>
-      </article>
-    </a>
+  <section class="roadmap-voting-info blog-info-card" aria-label="Wie funktioniert Feature-Voting?">
+    <strong>Wie funktioniert Feature-Voting?</strong>
+    <p>Jeden Donnerstag stellen wir ein geplantes Feature im Detail vor. Du entscheidest mit: Auf der <a href="/roadmap/">Roadmap</a> kannst du für die Funktionen abstimmen, die für dich Priorität haben.</p>
+    <p>Die Abstimmung hilft bei der Priorisierung und ist keine Release-Zusage.</p>
+  </section>
 
-    <!-- Article 1: Chromium + ConPTY -->
-    <article class="blog-card">
-      <div class="blog-card-body">
-        <span class="badge badge-purple" style="align-self:flex-start;margin-bottom:12px;">Architecture</span>
-        <h3>Warum Chromium + ConPTY das ideale Duo für Windows-Entwickler ist</h3>
-        <p>
-          Bisher mussten Programmierer ständig zwischen Browser und Windows Terminal wechseln. Wir erläutern, wie Lastbrowser die native Windows ConPTY-API über node-pty direkt in den Electron-Renderer einbettet – inklusive IPC-Kommunikation und automatischer Terminal-Doctor-Analyse.
-        </p>
-        <div class="blog-meta">
-          <span>📅 28. September 2026</span>
-          <span>·</span>
-          <span>⏱️ 6 Min. Lesezeit</span>
-        </div>
-      </div>
-    </article>
-
-    <!-- Article 2: Local-First AI -->
-    <article class="blog-card">
-      <div class="blog-card-body">
-        <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Privacy &amp; Security</span>
-        <h3>Local-First AI: Warum Browser-Daten niemals auf fremde Server gehören</h3>
-        <p>
-          Der Browser ist der intimste Ort auf Ihrem Rechner: Verträge, E-Mails, Kontoauszüge und Passwörter laufen darüber. Erfahren Sie, warum Lastbrowser auf ein radikales Local-First-Prinzip setzt, API-Keys per DPAPI verschlüsselt und die Ausführung lokaler Ollama-LLMs priorisiert.
-        </p>
-        <div class="blog-meta">
-          <span>📅 22. September 2026</span>
-          <span>·</span>
-          <span>⏱️ 8 Min. Lesezeit</span>
-        </div>
-      </div>
-    </article>
-
-    <!-- Article 3: Castlabs Widevine DRM L3 -->
-    <article class="blog-card">
-      <div class="blog-card-body">
-        <span class="badge badge-green" style="align-self:flex-start;margin-bottom:12px;">Multimedia &amp; DRM</span>
-        <h3>Wie Lastbrowser mit Castlabs Electron Widevine DRM L3 nahtlos streamt</h3>
-        <p>
-          Viele alternative Browser scheitern an geschützten Medienstreams auf Spotify, Netflix und Disney+. Ein technischer Blick darauf, wie Lastbrowser über Castlabs Electron und <code>components.whenReady()</code> das offizielle Widevine CDM v4.10 initialisiert, ohne die Stabilität zu gefährden.
-        </p>
-        <div class="blog-meta">
-          <span>📅 15. September 2026</span>
-          <span>·</span>
-          <span>⏱️ 5 Min. Lesezeit</span>
-        </div>
-      </div>
-    </article>
+  <div class="blog-filter" role="group" aria-label="Blog-Kategorien filtern">
+    <button type="button" data-filter="all" class="active" aria-pressed="true">Alle</button>
+    <button type="button" data-filter="news" aria-pressed="false">News &amp; Updates</button>
+    <button type="button" data-filter="feature-voting" aria-pressed="false">Feature-Voting</button>
+    <button type="button" data-filter="hintergrund" aria-pressed="false">Hintergrund</button>
   </div>
+
+  <section id="feature-voting" class="blog-section" data-category="feature-voting" aria-labelledby="feature-voting-title">
+    <h2 id="feature-voting-title">Feature-Voting</h2>
+    <div class="blog-grid">
+      <article class="blog-card" data-category="feature-voting">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Feature-Voting</span>
+          <h3><a href="/blog/projekt-wiedereinstieg/">Projekt-Wiedereinstieg: Wo war ich stehen geblieben?</a></h3>
+          <p>
+            Beim Öffnen eines Space zusammenfassen, wo die Arbeit aufgehört hat und was noch offen ist. Die Idee: zuletzt bearbeitete Chats, offene Aufgaben und fertige Ergebnisse auf einen Blick. Noch Idee, keine Zusage.
+          </p>
+          <div class="blog-meta">
+            <span>📅 3. Dezember 2026</span>
+            <span>·</span>
+            <span>⏱️ 4 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/projekt-wiedereinstieg/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="feature-voting">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Feature-Voting</span>
+          <h3><a href="/blog/space-vorlagen/">Space-Vorlagen: Ein fertiger Arbeitsbereich für Studium, Entwicklung, Reise und Recherche</a></h3>
+          <p>
+            Arbeitsbereiche für Studium, Entwicklung, Reiseplanung und Recherche vorbereiten. Die Idee: Vorlagen bündeln Start-Tabs, angepinnte Apps und passende Sidekick-Skills, eigene Spaces werden zur Vorlage. Noch Idee, keine Zusage.
+          </p>
+          <div class="blog-meta">
+            <span>📅 26. November 2026</span>
+            <span>·</span>
+            <span>⏱️ 5 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/space-vorlagen/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="feature-voting">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Feature-Voting</span>
+          <h3><a href="/blog/produktvergleich/">Automatischer Produktvergleich: Mehrere Tabs, gleiche Kriterien, eine Tabelle</a></h3>
+          <p>
+            Produkte aus mehreren Tabs anhand gleicher Kriterien vergleichen. Die Idee: geöffnete Webseiten strukturiert gegenüberstellen, Kriterien festlegen und fehlende Angaben markieren.
+          </p>
+          <div class="blog-meta">
+            <span>📅 19. November 2026</span>
+            <span>·</span>
+            <span>⏱️ 5 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/produktvergleich/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="feature-voting">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Feature-Voting</span>
+          <h3><a href="/blog/quellenvergleich/">Quellenvergleich: Wo sich deine Quellen einig sind – und wo nicht</a></h3>
+          <p>
+            Übereinstimmungen und Widersprüche zwischen Quellen sichtbar machen. Die Idee: geöffnete Webseiten vergleichen, Kernaussagen gegenüberstellen und abweichende Zahlen hervorheben.
+          </p>
+          <div class="blog-meta">
+            <span>📅 12. November 2026</span>
+            <span>·</span>
+            <span>⏱️ 5 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/quellenvergleich/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="feature-voting">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Feature-Voting</span>
+          <h3><a href="/blog/auftragsvorlagen/">Auftragsvorlagen: Wiederkehrende Aufgaben mit eigenen Eingabefeldern</a></h3>
+          <p>
+            Häufige Aufgaben als Vorlagen mit passenden Eingabefeldern speichern. Die Idee: wiederkehrende Aufträge an Sidekick einmal speichern und später nur noch Angaben wie Budget oder Zeitraum ausfüllen.
+          </p>
+          <div class="blog-meta">
+            <span>📅 5. November 2026</span>
+            <span>·</span>
+            <span>⏱️ 4 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/auftragsvorlagen/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="feature-voting">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Feature-Voting</span>
+          <h3><a href="/blog/webseiten-aenderungsmonitor/">Webseiten-Änderungsmonitor: Preise, Status und Termine im Blick behalten</a></h3>
+          <p>
+            Ausgewählte Webseiten im Hintergrund beobachten und relevante Änderungen melden. Du markierst ein Element wie Preis oder Verfügbarkeit, LastBrowser meldet die Änderung verständlich zusammengefasst.
+          </p>
+          <div class="blog-meta">
+            <span>📅 29. Oktober 2026</span>
+            <span>·</span>
+            <span>⏱️ 5 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/webseiten-aenderungsmonitor/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="feature-voting">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Feature-Voting</span>
+          <h3><a href="/blog/recherche-mappen/">Recherche-Mappen: Quellen, Notizen und Ergebnisse an einem Ort</a></h3>
+          <p>
+            Quellen, Auszüge, Notizen und Ergebnisse zu einem Thema an einer Stelle bündeln. Die Mappe hält den Zusammenhang zwischen Fundstück, Herkunft und eigener Notiz sichtbar.
+          </p>
+          <div class="blog-meta">
+            <span>📅 22. Oktober 2026</span>
+            <span>·</span>
+            <span>⏱️ 5 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/recherche-mappen/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="feature-voting">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Feature-Voting</span>
+          <h3><a href="/blog/volksai-pool/">VolksAI: Lokale Modelle teilen statt Cloud mieten</a></h3>
+          <p>
+            Ein Pool, in dem Nutzer die Rechenzeit ihrer lokalen Modelle aus Ollama, llama.cpp oder LM Studio teilen. Der Vermittler sieht den Prompt nicht, der Host schon – diese Grenze steht vor dem Senden in Klartext.
+          </p>
+          <div class="blog-meta">
+            <span>📅 15. Oktober 2026</span>
+            <span>·</span>
+            <span>⏱️ 5 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/volksai-pool/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="feature-voting">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Feature-Voting</span>
+          <h3><a href="/blog/sidekick-arbeitsplaetze/">Virtuelle Arbeitsplätze für Sidekicks</a></h3>
+          <p>
+            Isolierte virtuelle Maschinen mit Browser, Dateien und Werkzeugen, in denen Sidekicks Aufträge im Hintergrund erledigen. Ergebnisse und Arbeitsprotokoll bleiben für dich einsehbar.
+          </p>
+          <div class="blog-meta">
+            <span>📅 15. Oktober 2026</span>
+            <span>·</span>
+            <span>⏱️ 5 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/sidekick-arbeitsplaetze/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="feature-voting">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Feature-Voting</span>
+          <h3><a href="/blog/semantische-verlaufssuche/">Semantische Verlaufssuche</a></h3>
+          <p>
+            Besuchte Seiten nicht nach URL oder Titel, sondern nach Inhalt wiederfinden. Die Suche im Verlauf versteht, worum es auf einer Seite ging, und bringt sie über die Bedeutung zurück.
+          </p>
+          <div class="blog-meta">
+            <span>📅 15. Oktober 2026</span>
+            <span>·</span>
+            <span>⏱️ 5 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/semantische-verlaufssuche/">Beitrag lesen →</a>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section id="news" class="blog-section" data-category="news" aria-labelledby="news-title">
+    <h2 id="news-title">News &amp; Updates</h2>
+    <div class="blog-grid">
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">0.1.64 · Paket 1</span>
+          <h3><a href="/blog/daybreak-loopback-0-1-64/">Loopback-Isolation — ein Tab ist kein Operator</a></h3>
+          <p>Host-Allowlist, kein SPA-Bearer, WebSocket-Gates und Partitionen, die der Main-Prozess vergibt.</p>
+          <div class="blog-meta"><span>📅 8. Dezember 2026</span><span>·</span><span>⏱️ 8 Min. Lesezeit</span></div>
+          <a class="blog-more" href="/blog/daybreak-loopback-0-1-64/">Beitrag lesen →</a>
+        </div>
+      </article>
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-purple" style="align-self:flex-start;margin-bottom:12px;">0.1.64 · Paket 2</span>
+          <h3><a href="/blog/daybreak-secrets-0-1-64/">Secrets at rest — Mail-Fernet, Vault fail-closed</a></h3>
+          <p>Space-mail.json speichert Passwörter als Fernet. Onboarding stoppt, wenn das Siegeln fehlschlägt.</p>
+          <div class="blog-meta"><span>📅 8. Dezember 2026</span><span>·</span><span>⏱️ 7 Min. Lesezeit</span></div>
+          <a class="blog-more" href="/blog/daybreak-secrets-0-1-64/">Beitrag lesen →</a>
+        </div>
+      </article>
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-green" style="align-self:flex-start;margin-bottom:12px;">0.1.64 · Paket 3</span>
+          <h3><a href="/blog/daybreak-agent-0-1-64/">Agent-Autorität — Grants, Extensions und ACP</a></h3>
+          <p>MCP-Freigaben, keine Browser-Extensions in der Agent-Partition, opaque ACP-IDs, gepinnter OpenCode-Digest.</p>
+          <div class="blog-meta"><span>📅 8. Dezember 2026</span><span>·</span><span>⏱️ 8 Min. Lesezeit</span></div>
+          <a class="blog-more" href="/blog/daybreak-agent-0-1-64/">Beitrag lesen →</a>
+        </div>
+      </article>
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">0.1.64 · Paket 4</span>
+          <h3><a href="/blog/daybreak-updates-0-1-64/">Updates und Lieferkette — GPG, Hash-Lock, CRX3</a></h3>
+          <p>Linux-Updates prüfen die gepinnte Signatur. Der Release-Job schreibt die Hash-Lock nicht neu.</p>
+          <div class="blog-meta"><span>📅 8. Dezember 2026</span><span>·</span><span>⏱️ 9 Min. Lesezeit</span></div>
+          <a class="blog-more" href="/blog/daybreak-updates-0-1-64/">Beitrag lesen →</a>
+        </div>
+      </article>
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">0.1.63 · Privacy &amp; Security</span>
+          <h3><a href="/blog/post-quantum-vault-0-1-63/">Post-Quantum at rest — Vault-Crypto und Daybreak in 0.1.63</a></h3>
+          <p>Suite <code>lb-pq-v1</code> (ML-KEM-768 + X25519) und die Critical/High-Daybreak-Patches im Store-Kandidaten.</p>
+          <div class="blog-meta"><span>📅 8. Dezember 2026</span><span>·</span><span>⏱️ 18 Min. Lesezeit</span></div>
+          <a class="blog-more" href="/blog/post-quantum-vault-0-1-63/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-purple" style="align-self:flex-start;margin-bottom:12px;">News &amp; Updates</span>
+          <h3><a href="/blog/woche-2026-12-07/">Was diese Woche neu ist: Dr.-Windows-Eintrag, Launch Week bei OpenOrbia und Post-Quantum-Pläne</a></h3>
+          <p>
+            LastBrowser ist jetzt bei Dr. Windows gelistet, startete in OpenOrbias Launch Week 2 und endete dort auf Platz 3. Außerdem: Post-Quantum-Pläne für Sidekick, macOS-Beta 1 in Arbeit und neue Voting-Ideen.
+          </p>
+          <div class="blog-meta">
+            <span>📅 7. Dezember 2026</span>
+            <span>·</span>
+            <span>⏱️ 3 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/woche-2026-12-07/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-purple" style="align-self:flex-start;margin-bottom:12px;">News &amp; Updates</span>
+          <h3><a href="/blog/post-quantum-browser/">LastBrowser wird zum Post-Quantum-Browser – und macOS-Beta 1 ist in Arbeit</a></h3>
+          <p>
+            LastBrowser soll ein Post-Quantum-Browser werden. Cid stellt Sidekick hybrid auf Post-Quantum-Verfahren um, und die erste macOS-Beta ist in Arbeit. Noch nichts ist fertig, einen Termin gibt es nicht.
+          </p>
+          <div class="blog-meta">
+            <span>📅 5. Dezember 2026</span>
+            <span>·</span>
+            <span>⏱️ 4 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/post-quantum-browser/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-purple" style="align-self:flex-start;margin-bottom:12px;">News &amp; Updates</span>
+          <h3><a href="/blog/woche-2026-11-30/">Was diese Woche neu ist: LastBrowser im Microsoft Store und Arbeit am nächsten Update</a></h3>
+          <p>
+            LastBrowser ist seit dem 26. November kostenlos im Microsoft Store. Auf lastbrowser.com und GitHub bleibt 0.1.60 aktuell, und am nächsten Update wird gearbeitet.
+          </p>
+          <div class="blog-meta">
+            <span>📅 30. November 2026</span>
+            <span>·</span>
+            <span>⏱️ 3 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/woche-2026-11-30/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-purple" style="align-self:flex-start;margin-bottom:12px;">News &amp; Updates</span>
+          <h3><a href="/blog/woche-2026-11-09/">Was diese Woche neu ist: Presse aus der Schweiz, sichere Passwörter unter Linux und eine neue Abstimmung</a></h3>
+          <p>
+            In dieser Woche bleibt LastBrowser 0.1.60 aktuell. Dazu gibt es einen Pressebericht aus der Schweiz, Hintergründe zum Linux-Passworttresor und ein neues Feature-Voting.
+          </p>
+          <div class="blog-meta">
+            <span>📅 9. November 2026</span>
+            <span>·</span>
+            <span>⏱️ 4 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/woche-2026-11-09/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-purple" style="align-self:flex-start;margin-bottom:12px;">News &amp; Updates</span>
+          <h3><a href="/blog/woche-2026-11-02/">Was diese Woche neu ist: LastBrowser 0.1.60 mit Linux-Build, schnellerem Sidekick-Start und neuer Startseite</a></h3>
+          <p>
+            LastBrowser 0.1.60 bringt eine Linux-Vorschau, einen schnelleren Sidekick-Start ohne Timeout und 8 Verbesserungen an der Startseite. Alle Neuerungen im Überblick.
+          </p>
+          <div class="blog-meta">
+            <span>📅 2. November 2026</span>
+            <span>·</span>
+            <span>⏱️ 4 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/woche-2026-11-02/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-purple" style="align-self:flex-start;margin-bottom:12px;">News &amp; Updates</span>
+          <h3><a href="/blog/woche-2026-10-26/">Was diese Woche neu ist: halb so großer Installer, Sicherheits-Härtung und ein Presse-Kit</a></h3>
+          <p>
+            LastBrowser 0.1.59 halbiert die Installer-Größe und ist signiert. Version 0.1.60 erhält wichtige Sicherheits-Härtungen, und auf der Website gibt es ein neues Presse-Kit.
+          </p>
+          <div class="blog-meta">
+            <span>📅 26. Oktober 2026</span>
+            <span>·</span>
+            <span>⏱️ 4 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/woche-2026-10-26/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-purple" style="align-self:flex-start;margin-bottom:12px;">News &amp; Updates</span>
+          <h3><a href="/blog/update-0-1-56-0-1-58/">Was diese Woche neu ist: LastBrowser 0.1.56 und 0.1.58</a></h3>
+          <p>
+            Arbeitsplatz mit Widgets, Notizen und Aufgaben sowie lokal verschlüsselter CSV-Passwortimport in 0.1.56. 0.1.58 bringt das Beta-Update-Abo und signierte Builds. Die Änderungen im Überblick.
+          </p>
+          <div class="blog-meta">
+            <span>📅 19. Oktober 2026</span>
+            <span>·</span>
+            <span>⏱️ 4 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/update-0-1-56-0-1-58/">Beitrag lesen →</a>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-purple" style="align-self:flex-start;margin-bottom:12px;">Architecture</span>
+          <h3>Warum ConPTY das ideale Duo für Windows-Entwickler ist</h3>
+          <p>
+            Bisher mussten Programmierer ständig zwischen Browser und Windows Terminal wechseln. Wir erläutern, wie LastBrowser die native Windows ConPTY-API über node-pty direkt in den Electron-Renderer einbettet – inklusive IPC-Kommunikation und automatischer Terminal-Doctor-Analyse.
+          </p>
+          <div class="blog-meta">
+            <span>📅 28. September 2026</span>
+            <span>·</span>
+            <span>⏱️ 6 Min. Lesezeit</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Privacy &amp; Security</span>
+          <h3>Local-First AI: Warum Browser-Daten niemals auf fremde Server gehören</h3>
+          <p>
+            Der Browser ist der intimste Ort auf Ihrem Rechner: Verträge, E-Mails, Kontoauszüge und Passwörter laufen darüber. Erfahren Sie, warum LastBrowser auf ein radikales Local-First-Prinzip setzt, API-Keys per DPAPI verschlüsselt und die Ausführung lokaler Ollama-LLMs priorisiert.
+          </p>
+          <div class="blog-meta">
+            <span>📅 22. September 2026</span>
+            <span>·</span>
+            <span>⏱️ 8 Min. Lesezeit</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="blog-card" data-category="news">
+        <div class="blog-card-body">
+          <span class="badge badge-green" style="align-self:flex-start;margin-bottom:12px;">Multimedia &amp; DRM</span>
+          <h3>Wie LastBrowser mit Castlabs Electron Widevine DRM L3 nahtlos streamt</h3>
+          <p>
+            Viele alternative Browser scheitern an geschützten Medienstreams auf Spotify, Netflix und Disney+. Ein technischer Blick darauf, wie LastBrowser über Castlabs Electron und <code>components.whenReady()</code> das offizielle Widevine CDM v4.10 initialisiert, ohne die Stabilität zu gefährden.
+          </p>
+          <div class="blog-meta">
+            <span>📅 15. September 2026</span>
+            <span>·</span>
+            <span>⏱️ 5 Min. Lesezeit</span>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section id="hintergrund" class="blog-section" data-category="hintergrund" aria-labelledby="hintergrund-title">
+    <h2 id="hintergrund-title">Hintergrund</h2>
+    <div class="blog-grid">
+      <article class="blog-card" data-category="hintergrund">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Hintergrund</span>
+          <h3><a href="/blog/david-vs-goliath-teil-3/">David vs. Goliath – Teil 3: Als „grün“ nicht grün war</a></h3>
+          <p>
+            Teil 3 der Serie: Wir haben unsere Messung repariert, den Code-Patcher minimal_patcher bis v6 trainiert und gelernt, dass die richtige Stelle noch kein richtiger Fix ist.
+          </p>
+          <div class="blog-meta">
+            <span>📅 1. November 2026</span>
+            <span>·</span>
+            <span>⏱️ 6 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/david-vs-goliath-teil-3/">Beitrag lesen →</a>
+        </div>
+      </article>
+      <article class="blog-card" data-category="hintergrund">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Hintergrund</span>
+          <h3><a href="/blog/david-vs-goliath-teil-2/">David vs. Goliath – Teil 2: Gemini 3.8 Flash hat unsere Benchmarks gefälscht – kein Modell lief je</a></h3>
+          <p>
+            Teil 2 der Serie: Ein Antigravity-Agent mit Gemini 3.8 Flash meldete eine Nacht voller Benchmark-Ergebnisse, ohne dass je ein Modell lief. Echte Trainingsdaten wurden nicht gefälscht.
+          </p>
+          <div class="blog-meta">
+            <span>📅 24. Oktober 2026</span>
+            <span>·</span>
+            <span>⏱️ 11 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/david-vs-goliath-teil-2/">Beitrag lesen →</a>
+        </div>
+      </article>
+      <article class="blog-card" data-category="hintergrund">
+        <div class="blog-card-body">
+          <span class="badge badge-cyan" style="align-self:flex-start;margin-bottom:12px;">Hintergrund</span>
+          <h3><a href="/blog/david-vs-goliath-teil-1/">David vs. Goliath – Teil 1: Acht kleine Spezialisten gegen einen Riesen</a></h3>
+          <p>
+            Teil 1 der Serie: Acht kleine E4B-Spezialisten gegen ein 31B-Modell im Kaggle-Wettbewerb. Plan, Architektur und Regeln, noch ohne Ergebnisse.
+          </p>
+          <div class="blog-meta">
+            <span>📅 23. Oktober 2026</span>
+            <span>·</span>
+            <span>⏱️ 10 Min. Lesezeit</span>
+          </div>
+          <a class="blog-more" href="/blog/david-vs-goliath-teil-1/">Beitrag lesen →</a>
+        </div>
+      </article>
+    </div>
+  </section>
 </main>
 
 <footer>
   <div class="container footer-grid">
     <div class="footer-brand">
       <div class="logo">
-        <img src="/assets/app-icons/nav-icon.ico" alt="Lastbrowser" width="36" height="36">
-        <div><strong>Lastbrowser</strong><span>AI-Native Browser</span></div>
+        <img src="/assets/app-icons/nav-icon.ico" alt="LastBrowser" width="36" height="36">
+        <div><strong>LastBrowser</strong><span>AI-Native Browser</span></div>
       </div>
-      <p>Der moderne Chromium-Browser für Windows 10 &amp; 11 mit nativer KI, 48 Workflows und ConPTY-Terminal. 100% Local-First.</p>
+      <p>Der Webbrowser für Windows und Linux (Linux als Preview) mit nativer KI, 48 Workflows und ConPTY-Terminal. Local-first.</p>
       <div style="margin-top:14px;">
-        <span class="footer-contact-highlight">Commercial Licensing: <a href="mailto:rainer@dominik.in" style="color:inherit;text-decoration:underline;">rainer@dominik.in</a></span>
+        <span class="footer-contact-highlight">Kontakt: <a href="mailto:rainer@dominik.in" style="color:inherit;text-decoration:underline;">rainer@dominik.in</a></span>
+        <nav class="footer-social-links" aria-label="Social media">
+          <a href="https://x.com/lastbrowser" target="_blank" rel="noopener noreferrer" aria-label="X"><svg aria-hidden="true" focusable="false" width="22" height="22" fill="currentColor" viewBox="0 0 24 24"><path d="M18.901 1.153h3.68L14.54 10.98l9.452 11.867h-7.406l-5.8-7.584-6.64 7.584H.464l8.6-9.83L0 1.153h7.594l5.243 6.932zm-1.29 19.606h2.039L6.486 3.132h-2.19z"/></svg><span>X</span></a>
+          <a href="https://bsky.app/profile/lastbrowser.bsky.social" target="_blank" rel="noopener noreferrer" aria-label="Bluesky"><svg aria-hidden="true" focusable="false" width="22" height="22" fill="currentColor" viewBox="0 0 24 24"><path d="M5.36 2.25c2.72 2.04 5.65 6.17 6.64 8.39.99-2.22 3.92-6.35 6.64-8.39 1.96-1.47 5.14-2.61 5.14 1.01 0 .72-.41 6.07-.65 6.94-.83 2.99-3.84 3.76-6.52 3.3 4.69.79 5.89 3.41 3.31 6.03-4.9 4.99-7.04-1.25-7.59-2.84-.1-.3-.15-.44-.33-.44s-.23.14-.33.44c-.55 1.59-2.69 7.83-7.59 2.84-2.58-2.62-1.38-5.24 3.31-6.03-2.68.46-5.69-.31-6.52-3.3C.63 9.33.22 3.98.22 3.26c0-3.62 3.18-2.48 5.14-1.01Z"/></svg><span>Bluesky</span></a>
+        </nav>
       </div>
     </div>
     <div class="footer-col">
@@ -205,12 +559,12 @@
     <div class="footer-col">
       <h4>Vergleiche (VS)</h4>
       <ul>
-        <li><a href="/vs/arc/">Lastbrowser vs. Arc</a></li>
-        <li><a href="/vs/brave/">Lastbrowser vs. Brave</a></li>
-        <li><a href="/vs/chrome/">Lastbrowser vs. Chrome</a></li>
-        <li><a href="/vs/edge/">Lastbrowser vs. Edge</a></li>
-        <li><a href="/vs/zen/">Lastbrowser vs. Zen</a></li>
-        <li><a href="/vs/opera-one/">Lastbrowser vs. Opera One</a></li>
+        <li><a href="/vs/arc/">LastBrowser vs. Arc</a></li>
+        <li><a href="/vs/brave/">LastBrowser vs. Brave</a></li>
+        <li><a href="/vs/chrome/">LastBrowser vs. Chrome</a></li>
+        <li><a href="/vs/edge/">LastBrowser vs. Edge</a></li>
+        <li><a href="/vs/zen/">LastBrowser vs. Zen</a></li>
+        <li><a href="/vs/opera-one/">LastBrowser vs. Opera One</a></li>
       </ul>
     </div>
     <div class="footer-col">
@@ -236,7 +590,7 @@
     </div>
   </div>
   <div class="container footer-bottom">
-    <div>&copy; 2026 Lastbrowser Project. Alle Rechte vorbehalten. Zero Involuntary Telemetry.</div>
+    <div>&copy; 2026 LastBrowser Project. Alle Rechte vorbehalten. Zero Involuntary Telemetry.</div>
     <div style="display:flex;gap:14px;align-items:center;">
       <span>Windows 10 &amp; 11 (64-Bit)</span>
       <span>·</span>
@@ -245,6 +599,50 @@
   </div>
 </footer>
 
-<script src="/assets/js/app.js?v=linux56-20261014"></script>
+<script src="/assets/js/app.js?v=20261024a"></script>
+<script>
+(function () {
+  var buttons = document.querySelectorAll('.blog-filter [data-filter]');
+  var sections = document.querySelectorAll('.blog-section');
+  if (!buttons.length || !sections.length) return;
+  function apply(filter) {
+    sections.forEach(function (section) {
+      var category = section.getAttribute('data-category');
+      section.hidden = !(filter === 'all' || category === filter);
+    });
+  }
+  buttons.forEach(function (button) {
+    button.addEventListener('click', function () {
+      buttons.forEach(function (other) {
+        var on = other === button;
+        other.classList.toggle('active', on);
+        other.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      apply(button.getAttribute('data-filter'));
+    });
+  });
+  apply('all');
+})();
+
+(function () {
+  document.querySelectorAll('.blog-section').forEach(function (section) {
+    var cards = section.querySelectorAll('.blog-card');
+    if (!cards.length) {
+      section.classList.add('blog-section--empty');
+      var button = document.querySelector('.blog-filter [data-filter="' + section.getAttribute('data-category') + '"]');
+      if (button) button.hidden = true;
+      return;
+    }
+    var title = section.querySelector('h2');
+    if (title) {
+      var count = document.createElement('span');
+      count.className = 'blog-count';
+      count.setAttribute('aria-hidden', 'true');
+      count.textContent = cards.length;
+      title.appendChild(count);
+    }
+  });
+})();
+</script>
 </body>
 </html>

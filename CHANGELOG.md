@@ -16,7 +16,7 @@ The project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Store
 - App version `0.1.64` maps to MSIX `1.1.64.0`.
-- Packaging still stops until pinned Local-AI engines are staged. Partner Center upload is a separate step after that build.
+- Pinned Local-AI engines are staged; the unsigned Store MSIX is built. Partner Center upload and certification remain separate steps.
 
 ---
 

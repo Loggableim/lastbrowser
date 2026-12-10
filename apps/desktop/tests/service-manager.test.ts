@@ -13,6 +13,14 @@ import {
 } from '../src/main/services.js';
 
 describe('sidecar service layout', () => {
+  it('creates a private dashboard token distinct from the integration bridge token', () => {
+    const first = resolveServiceLayout('/resources');
+    const second = resolveServiceLayout('/resources');
+    expect(first.webuiSessionToken).toMatch(/^[a-f0-9]{64}$/);
+    expect(first.webuiSessionToken).not.toBe(first.bridgeToken);
+    expect(first.webuiSessionToken).not.toBe(second.webuiSessionToken);
+    expect(buildSidecarEnvironment(first, 8787).SIDEKICK_DESKTOP_SESSION_TOKEN).toBeUndefined();
+  });
   it('uses Lastbrowser public environment variables while preserving Hermes compatibility aliases', () => {
     const layout = resolveServiceLayout('C:/Apps/Lastbrowser/resources');
     const env = buildSidecarEnvironment(layout, 8787);
@@ -30,10 +38,10 @@ describe('sidecar service layout', () => {
   it('keeps services inside the packaged resources directory', () => {
     const layout = resolveServiceLayout('D:/Lastbrowser/resources', undefined, {});
 
-    expect(layout.sidekickDir).toBe('D:\\Lastbrowser\\resources\\services\\sidekick');
-    expect(layout.webuiDir).toBe('D:\\Lastbrowser\\resources\\services\\sidekick');
-    expect(layout.webuiServer).toBe('D:\\Lastbrowser\\resources\\services\\sidekick\\cli\\web_server.py');
-    expect(layout.pythonExe).toBe('D:\\Lastbrowser\\resources\\runtime\\python\\python.exe');
+    expect(layout.sidekickDir).toBe(path.join('D:/Lastbrowser/resources', 'services', 'sidekick'));
+    expect(layout.webuiDir).toBe(layout.sidekickDir);
+    expect(layout.webuiServer).toBe(path.join(layout.sidekickDir, 'cli', 'web_server.py'));
+    expect(layout.pythonExe).toBe(path.join('D:/Lastbrowser/resources', 'runtime', 'python', ...(process.platform === 'win32' ? ['python.exe'] : ['bin', 'python3'])));
   });
 
   it('ignores a legacy runtime Sidekick overlay and always uses the in-tree bundle', () => {
@@ -66,7 +74,7 @@ describe('sidecar service layout', () => {
 
   it('uses the workspace desktop Python runtime during local Electron development', () => {
     const resourcesRoot = mkdtempResourceRoot();
-    const pythonExe = path.join(resourcesRoot, 'apps', 'desktop', 'runtime', 'python', 'python.exe');
+    const pythonExe = path.join(resourcesRoot, 'apps', 'desktop', 'runtime', 'python', ...(process.platform === 'win32' ? ['python.exe'] : ['bin', 'python3']));
     mkdirSync(path.dirname(pythonExe), { recursive: true });
     writeFileSync(pythonExe, '');
 
@@ -130,6 +138,7 @@ describe('sidecar service layout', () => {
       expect(service.getStatus().webuiUrl).toBe('http://127.0.0.1:8788');
       expect(spawned[0].env?.LASTBROWSER_WEBUI_PORT).toBe('8788');
       expect(spawned[0].env?.HERMES_WEBUI_PORT).toBe('8788');
+      expect(spawned[0].env?.SIDEKICK_DESKTOP_SESSION_TOKEN).toBe(layout.webuiSessionToken);
     } finally {
       service.stop();
       rmSync(resourcesRoot, { recursive: true, force: true });
@@ -152,3 +161,9 @@ describe('sidecar service layout', () => {
 function mkdtempResourceRoot(): string {
   return path.join(tmpdir(), `lastbrowser-resources-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 }
+
+it('makes the selected bundled Python available to Sidekick child processes', () => {
+  const layout = resolveServiceLayout('/resources', '/data', { LASTBROWSER_WEBUI_PYTHON: '/bundled/python/bin/python3' }, 'darwin');
+  const env = buildSidecarEnvironment(layout, 8787);
+  expect(env.PATH?.split(path.delimiter)[0]).toBe(path.dirname(layout.pythonExe));
+});

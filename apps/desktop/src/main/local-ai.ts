@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { Transform, Readable } from 'node:stream';
 import path from 'node:path';
 import { createServer } from 'node:net';
-import type { HardwareReport, LocalAiState, LocalModel } from './local-ai-contract.js';
+import type { HardwareReport, LocalAiBackend, LocalAiState, LocalModel } from './local-ai-contract.js';
 import { assessModel, scanLocalHardware } from './local-ai-hardware.js';
 
 export async function verifyModelFile(file: string, model: LocalModel): Promise<boolean> {
@@ -15,6 +15,10 @@ export async function verifyModelFile(file: string, model: LocalModel): Promise<
 }
 
 /** One application-owned engine. Only pinned catalog data can select URLs or files. */
+export function localAiExecutable(root: string, backend: LocalAiBackend, platform: NodeJS.Platform = process.platform): string {
+  return platform === 'darwin' ? path.join(root, 'mac-arm64', 'llama-server') : path.join(root, backend, 'llama-server.exe');
+}
+
 export class LocalAiManager {
   private child: ChildProcess | null = null;
   private controller: AbortController | null = null;
@@ -38,7 +42,7 @@ export class LocalAiManager {
       phase: 'idle', activeChats: 0, modelId: null, completedBytes: 0, totalBytes: 0, error: '', endpoint: null,
       backend: 'cpu', measuredTokensPerSecond: null, toolTestPassed: false, scope: null };
   }
-  private executable(backend: 'cpu' | 'vulkan') { return path.join(this.runtimeRoot, backend, 'llama-server.exe'); }
+  private executable(backend: LocalAiBackend) { return localAiExecutable(this.runtimeRoot, backend); }
   private model(id: string) { const model = this.models.find((item) => item.id === id); if (!model) throw new Error('Unbekanntes Modell.'); return model; }
   private file(model: LocalModel) { return path.join(this.storageRoot, model.filename); }
   private assertIdle() { if (this.controller || this.activeChats || this.operation) throw new Error('Lokale KI ist beschäftigt. Aktuellen Vorgang zuerst abschließen.'); }
@@ -143,10 +147,10 @@ export class LocalAiManager {
     if (!this.controller) this.state.phase = 'idle';
     this.state.toolTestPassed = false;
   }
-  async start(id: string, backend: 'cpu' | 'vulkan' = 'cpu'): Promise<void> {
+  async start(id: string, backend: LocalAiBackend = 'cpu'): Promise<void> {
     return this.exclusive(() => this.startImpl(id, backend));
   }
-  private async startImpl(id: string, backend: 'cpu' | 'vulkan'): Promise<void> {
+  private async startImpl(id: string, backend: LocalAiBackend): Promise<void> {
     const model = this.model(id); await this.stop();
     const controller = new AbortController(); this.controller = controller;
     this.state = { ...this.state, phase: 'loading', modelId: id, backend, error: '', toolTestPassed: false, measuredTokensPerSecond: null };
@@ -209,7 +213,7 @@ export class LocalAiManager {
     if (this.state.phase !== 'ready' || this.state.modelId !== id) throw new Error('Modell zuerst laden und testen.');
     if (this.model(id).agentEvaluation === 'failed') throw new Error('Dieses Modell hat den Agenten-Basistest nicht bestanden. Anderen Kandidaten wählen.');
     const target = path.join(this.storageRoot, createHash('sha256').update(workspace).digest('hex') + '.json');
-    writeFileSync(target + '.tmp', JSON.stringify({ workspace, modelId: id, allowFallback: allowFallback === true, useAsDefault }), { mode: 0o600 }); renameSync(target + '.tmp', target);
+    writeFileSync(target + '.tmp', JSON.stringify({ workspace, modelId: id, allowFallback: allowFallback === true, useAsDefault, backend: this.state.backend }), { mode: 0o600 }); renameSync(target + '.tmp', target);
     return { provider: 'lastbrowser-local', model: id, baseUrl: this.state.endpoint!, apiKey: '' };
   }
 }

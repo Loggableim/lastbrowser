@@ -5,11 +5,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import yaml from 'js-yaml';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
 
 describe('signed release metadata refresh', () => {
   it('rebuilds differential metadata from the exact signed installer bytes', () => {
     const repoRoot = path.resolve(process.cwd(), '..', '..');
-    const appBuilder = path.join(repoRoot, 'node_modules', 'app-builder-bin', 'win', 'x64', 'app-builder.exe');
+    const appBuilder = (require('app-builder-bin') as { appBuilderPath: string }).appBuilderPath;
     const script = path.join(repoRoot, 'scripts', 'refresh-signed-release-metadata.mjs');
     const releaseDir = mkdtempSync(path.join(tmpdir(), 'lastbrowser-release-metadata-'));
     const installerName = 'Lastbrowser-0.1.35-x64-setup.exe';

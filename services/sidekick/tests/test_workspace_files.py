@@ -1227,3 +1227,36 @@ def test_profile_namespace_fails_closed_when_active_profile_cannot_be_read(monke
 
     with pytest.raises(ValueError, match="another profile"):
         workspace.resolve_trusted_workspace(foreign)
+
+
+def test_upload_preserves_existing_file_and_uses_unique_name(monkeypatch, tmp_path):
+    from web.api import upload
+
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    original = workspace / 'screenshot.png'
+    original.write_bytes(b'original')
+    boundary = '----sidekick-test'
+    body = (
+        f'--{boundary}\r\n'
+        'Content-Disposition: form-data; name="session_id"\r\n\r\ns1\r\n'
+        f'--{boundary}\r\n'
+        'Content-Disposition: form-data; name="file"; filename="screenshot.png"\r\n'
+        'Content-Type: image/png\r\n\r\nnew image\r\n'
+        f'--{boundary}--\r\n'
+    ).encode()
+    handler = SimpleNamespace(headers={'Content-Type': f'multipart/form-data; boundary={boundary}',
+                                      'Content-Length': str(len(body))}, rfile=BytesIO(body))
+    monkeypatch.setattr(upload, 'get_session', lambda _sid: SimpleNamespace(workspace=str(workspace)))
+    monkeypatch.setattr(upload, 'j', lambda _handler, payload, status=200, **_kw: {'status': status, 'payload': payload})
+
+    response = upload.handle_upload(handler)
+
+    assert response['status'] == 200
+    assert original.read_bytes() == b'original'
+    saved = Path(response['payload']['path'])
+    assert saved.parent == workspace
+    assert saved != original
+    assert saved.read_bytes() == b'new image'
+    assert response['payload']['filename'] == saved.name
+    assert response['payload']['is_image'] is True

@@ -4,11 +4,13 @@
   "private": true,
   "description": "Lastbrowser desktop browser shell with Sidekick integration.",
   "scripts": {
+    "postinstall": "node apps/desktop/scripts/prepare-mac-pty.mjs",
     "dev": "npm --workspace apps/desktop run dev",
     "build": "npm --workspace apps/desktop run build",
     "test": "npm --workspace apps/desktop run test",
     "test:run": "npm --workspace apps/desktop run test:run",
     "package:win": "npm --workspace apps/desktop run package:win",
+    "package:mac:beta": "npm --workspace apps/desktop run package:mac:beta",
     "release:win": "npm --workspace apps/desktop run package:win:publish",
     "verify:store": "powershell -ExecutionPolicy Bypass -File scripts/verify-store-readiness.ps1"
   },

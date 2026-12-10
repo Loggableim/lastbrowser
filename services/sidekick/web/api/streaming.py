@@ -753,12 +753,12 @@ def _build_native_multimodal_message(workspace_ctx: str, msg_text: str, attachme
     if not attachments:
         return workspace_ctx + msg_text
 
-    # ── Check image_input_mode before embedding anything ──
-    if cfg is not None and _resolve_image_input_mode(cfg) == "text":
-        return workspace_ctx + msg_text
-
+    # Text-only models need the validated local path so they can invoke the
+    # configured auxiliary vision tool; otherwise the attachment disappears.
+    text_mode = cfg is not None and _resolve_image_input_mode(cfg) == "text"
     parts = [{'type': 'text', 'text': workspace_ctx + msg_text}]
     workspace_root = Path(workspace).expanduser().resolve()
+    image_paths = []
     image_count = 0
 
     for att in attachments or []:
@@ -780,6 +780,9 @@ def _build_native_multimodal_message(workspace_ctx: str, msg_text: str, attachme
             mime = str(att.get('mime') or '').strip() or (mimetypes.guess_type(path.name)[0] or '')
             if not mime.startswith('image/') or not _is_valid_image(path, mime):
                 continue
+            if text_mode:
+                image_paths.append(str(path))
+                continue
             data = base64.b64encode(path.read_bytes()).decode('ascii')
         except Exception:
             continue
@@ -789,6 +792,10 @@ def _build_native_multimodal_message(workspace_ctx: str, msg_text: str, attachme
         })
         image_count += 1
 
+    if text_mode and image_paths:
+        return (workspace_ctx + msg_text +
+                "\n\nAttached image paths (use vision_analyze to inspect them): " +
+                json.dumps(image_paths, ensure_ascii=False))
     return parts if image_count else workspace_ctx + msg_text
 
 

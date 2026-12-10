@@ -624,6 +624,7 @@ def install_cua_driver(upgrade: bool = False) -> bool:
     import platform as _plat
     import shutil
     import subprocess
+    from tools.computer_use.cua_backend import cua_driver_environment
 
     if _plat.system() != "Darwin":
         if upgrade:
@@ -649,6 +650,7 @@ def install_cua_driver(upgrade: bool = False) -> bool:
             version = subprocess.run(
                 ["cua-driver", "--version"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
+                env=cua_driver_environment(),
             ).stdout.strip()
             _print_success(f"    cua-driver already installed: {version or 'unknown version'}")
         except Exception:
@@ -669,6 +671,7 @@ def install_cua_driver(upgrade: bool = False) -> bool:
             before = subprocess.run(
                 ["cua-driver", "--version"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
+                env=cua_driver_environment(),
             ).stdout.strip()
         except Exception:
             before = ""
@@ -681,6 +684,7 @@ def install_cua_driver(upgrade: bool = False) -> bool:
             after = subprocess.run(
                 ["cua-driver", "--version"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
+                env=cua_driver_environment(),
             ).stdout.strip()
             if after and after != before:
                 _print_success(f"    cua-driver upgraded: {before} → {after}")
@@ -699,6 +703,7 @@ def _run_cua_driver_installer(label: str = "Installing", verbose: bool = True) -
     """
     import shutil
     import subprocess
+    from tools.computer_use.cua_backend import cua_driver_environment
 
     install_cmd = (
         "/bin/bash -c \"$(curl -fsSL "
@@ -710,7 +715,7 @@ def _run_cua_driver_installer(label: str = "Installing", verbose: bool = True) -
     else:
         _print_info(f"    {label} cua-driver...")
     try:
-        result = subprocess.run(install_cmd, shell=True, timeout=300)
+        result = subprocess.run(install_cmd, shell=True, timeout=300, env=cua_driver_environment())
         if result.returncode == 0 and shutil.which("cua-driver"):
             if verbose:
                 _print_success("    cua-driver installed.")

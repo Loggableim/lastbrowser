@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { isTrustedPreloadDocumentUrl } from './preload-origin.js';
 
 if (isTrustedPreloadDocumentUrl(window.location.href)) contextBridge.exposeInMainWorld('lastbrowser', {
+  platform: process.platform,
   localAi: {
     status: (workspace: string) => ipcRenderer.invoke('lastbrowser:localAi:status', workspace),
     scan: () => ipcRenderer.invoke('lastbrowser:localAi:scan'),

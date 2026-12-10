@@ -51,7 +51,8 @@ document.addEventListener('DOMContentLoaded', function () {
       if (res.ok && data.ok) {
         window.location.href = _safeNextPath();
       } else {
-        showErr(data.error || invalidPw);
+        var message = typeof data.error === 'string' ? data.error : data.error && data.error.message;
+        showErr(typeof message === 'string' && message ? message : invalidPw);
       }
     } catch (ex) {
       showErr(connFailed);

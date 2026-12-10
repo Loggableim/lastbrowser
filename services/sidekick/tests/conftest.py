@@ -22,6 +22,24 @@ if str(_REPO_SIDEKICK_DIR) not in sys.path:
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _test_client_uses_loopback_by_default(monkeypatch):
+    """Use a real local origin for clients that don't specify their own URL."""
+    try:
+        from starlette.testclient import TestClient
+    except ImportError:
+        return
+
+    original_init = TestClient.__init__
+
+    def init_with_loopback(self, app, *args, **kwargs):
+        if not args and "base_url" not in kwargs:
+            kwargs["base_url"] = "http://127.0.0.1"
+        original_init(self, app, *args, **kwargs)
+
+    monkeypatch.setattr(TestClient, "__init__", init_with_loopback)
+
+
 @pytest.fixture
 def tmp_path(request: pytest.FixtureRequest) -> Path:
     """Return an isolated, repository-local temporary directory."""

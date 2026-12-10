@@ -352,6 +352,19 @@ describe('extensions engine', () => {
       expect(incognitoAllowed.allowInIncognito).toBe(true);
     });
 
+    it('honors private-session opt-in when Electron exposes only a null storage path', async () => {
+      const extDir = path.join(tempDir, 'real-incognito-gate');
+      mkdirSync(extDir, { recursive: true });
+      writeFileSync(path.join(extDir, 'manifest.json'), JSON.stringify({ name: 'Private Gate', version: '1.0.0', manifest_version: 3 }));
+      const privateSession = { ...fakeSession, storagePath: null, loadExtension: vi.fn(async () => ({ id: 'private-id' })) };
+      const manager = new ExtensionManager(tempDir, () => [privateSession] as never);
+      await manager.init();
+      const record = await manager.installFromDirectory(extDir);
+      expect(privateSession.loadExtension).not.toHaveBeenCalled();
+      await manager.toggleIncognito(record.id, true);
+      expect(privateSession.loadExtension).toHaveBeenCalledTimes(1);
+    });
+
     it('does not load newly installed or re-enabled extensions into incognito sessions without opt-in', async () => {
       const extDir = path.join(tempDir, 'incognito-gate-test');
       mkdirSync(extDir, { recursive: true });

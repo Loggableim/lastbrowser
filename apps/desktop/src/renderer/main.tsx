@@ -2,6 +2,8 @@ import React, { Component, type ErrorInfo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
 
+if (window.lastbrowser?.platform === 'darwin') document.documentElement.dataset.platform = 'darwin';
+
 interface RootErrorBoundaryProps {
   children: ReactNode;
 }

@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import secrets
 import stat
+import sys
 import threading
 import time
 from typing import Any, Iterator, Mapping
@@ -412,6 +413,8 @@ def pinned_swarm_database(
     read_only: bool,
 ) -> Iterator[PinnedSwarmDatabase]:
     """Pin the runtime directory and database file for one SQLite connection."""
+    if sys.platform == "darwin":
+        raise SwarmProjectPathError("Secure Swarm SQLite descriptor paths are unavailable on macOS")
     project_root = _resolved_project_root(project_root)
     with _pinned_swarm_directory(
         project_root,
@@ -623,6 +626,18 @@ def _posix_directory_flags() -> int:
 
 
 def _posix_fd_reference(descriptor: int) -> Path:
+    if sys.platform == "darwin":
+        # F_GETPATH is used only for validation and diagnostics. Actual config
+        # operations remain anchored to dir_fd; SQLite is guarded separately.
+        import fcntl
+
+        try:
+            raw = fcntl.fcntl(descriptor, fcntl.F_GETPATH, bytes(1024))
+            return Path(os.fsdecode(raw.split(b"\0", 1)[0]))
+        except (OSError, ValueError) as exc:
+            raise SwarmProjectPathError(
+                "Secure Swarm descriptor paths are unavailable on this platform"
+            ) from exc
     reference = Path(f"/proc/self/fd/{descriptor}")
     try:
         os.readlink(reference)

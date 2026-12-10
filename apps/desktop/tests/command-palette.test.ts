@@ -6,16 +6,16 @@ import { buildSidekickCliCommands } from '../src/renderer/components/CommandPale
 describe('Universal Command Palette (Phase 7.3 & 10.4 & Paket 1.2)', () => {
   describe('shortcut matching', () => {
     it('matches Ctrl+K and Cmd+K to toggle-command-palette', () => {
-      expect(matchBrowserShortcut({ type: 'keyDown', key: 'k', control: true })).toEqual({
+      expect(matchBrowserShortcut({ type: 'keyDown', key: 'k', control: true }, 'win32')).toEqual({
         action: 'toggle-command-palette'
       });
-      expect(matchBrowserShortcut({ type: 'keyDown', key: 'K', control: true })).toEqual({
+      expect(matchBrowserShortcut({ type: 'keyDown', key: 'K', control: true }, 'win32')).toEqual({
         action: 'toggle-command-palette'
       });
-      expect(matchBrowserShortcut({ type: 'keyDown', key: 'k', meta: true })).toEqual({
+      expect(matchBrowserShortcut({ type: 'keyDown', key: 'k', meta: true }, 'darwin')).toEqual({
         action: 'toggle-command-palette'
       });
-      expect(matchBrowserShortcut({ type: 'keyDown', key: 'K', meta: true })).toEqual({
+      expect(matchBrowserShortcut({ type: 'keyDown', key: 'K', meta: true }, 'darwin')).toEqual({
         action: 'toggle-command-palette'
       });
     });

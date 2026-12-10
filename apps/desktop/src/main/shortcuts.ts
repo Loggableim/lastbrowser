@@ -65,7 +65,7 @@ interface AppLike {
  * Pure mapping function from an input event to a browser shortcut action.
  * Returns null if the keystroke does not match any registered browser shortcut.
  */
-export function matchBrowserShortcut(input: InputLike): BrowserShortcutEvent | null {
+export function matchBrowserShortcut(input: InputLike, platform: NodeJS.Platform = process.platform): BrowserShortcutEvent | null {
   if (input.type !== 'keyDown') {
     return null;
   }
@@ -74,6 +74,26 @@ export function matchBrowserShortcut(input: InputLike): BrowserShortcutEvent | n
   const hasShift = Boolean(input.shift);
   const hasAlt = Boolean(input.alt);
   const key = input.key;
+
+  if (platform === 'darwin' && input.meta && !hasShift && !hasAlt) {
+    if (input.control && (key === 'f' || key === 'F')) return { action: 'toggle-fullscreen' };
+    if (!input.control) {
+      if (key === 'h' || key === 'H') return null;
+      if (key === 'y' || key === 'Y') return { action: 'open-history' };
+      if (key === '[') return { action: 'history-back' };
+      if (key === ']') return { action: 'history-forward' };
+    }
+  }
+
+  // macOS uses Control for native text movement and editing. Do not steal
+  // those keys from text fields or web pages; Control-Tab remains the
+  // conventional browser tab switcher. Control-Command-F was handled above.
+  if (platform === 'darwin' && input.control) {
+    if (!input.meta && !hasAlt && key === 'Tab') {
+      return { action: hasShift ? 'prev-tab' : 'next-tab' };
+    }
+    return null;
+  }
 
   // DevTools: F12 or Ctrl+Shift+I
   if (!hasAcc && !hasShift && !hasAlt && key === 'F12') {
@@ -209,21 +229,19 @@ export function matchBrowserShortcut(input: InputLike): BrowserShortcutEvent | n
  */
 export function registerBrowserShortcuts({
   app,
-  getWindow
+  getWindowForContents
 }: {
   app: AppLike;
-  getWindow: () => BrowserWindowLike | null;
+  getWindowForContents: (contents: WebContentsLike) => BrowserWindowLike | null;
 }): void {
   app.on('web-contents-created', (_event, contents) => {
     contents.on('before-input-event', (event, input) => {
       const match = matchBrowserShortcut(input);
-      if (match) {
-        event.preventDefault();
-        const win = getWindow();
-        if (win && !win.isDestroyed()) {
-          win.webContents.send(browserShortcutChannel, match);
-        }
-      }
+      if (!match) return;
+      const win = getWindowForContents(contents);
+      if (!win || win.isDestroyed()) return;
+      event.preventDefault();
+      win.webContents.send(browserShortcutChannel, match);
     });
   });
 }

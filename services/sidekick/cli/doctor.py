@@ -35,6 +35,16 @@ from runtime._compat.shim_constants import OPENROUTER_MODELS_URL
 from shared.utils import base_url_host_matches
 
 
+def _desktop_command_entrypoint():
+    """Find the desktop-managed CLI without assuming a development venv."""
+    python_exe = os.environ.get("LASTBROWSER_WEBUI_PYTHON")
+    if not os.environ.get("LASTBROWSER_HOME") or not python_exe:
+        return None
+    launcher = Path(python_exe).parent / "sidekick"
+    return launcher if launcher.is_file() and os.access(launcher, os.X_OK) else None
+
+
+
 # Provider URLs for connectivity checks
 _PROVIDER_CHECK_URLS = {
     "openai": "https://api.openai.com/v1/models",
@@ -203,7 +213,11 @@ def _integrated_provider(provider: str) -> bool:
 
 def _provider_env_file_is_optional(provider: str) -> bool:
     """Lastbrowser-managed credentials do not require a Sidekick .env file."""
-    return provider == "auto" or _integrated_provider(provider)
+    return (
+        provider == "auto"
+        or _integrated_provider(provider)
+        or (not provider and bool(os.environ.get("LASTBROWSER_HOME")))
+    )
 
 
 def _doctor_provider_is_configured(
@@ -1209,7 +1223,10 @@ def run_doctor(args):
     # =========================================================================
     # Check: Command installation (sidekick bin symlink)
     # =========================================================================
-    if sys.platform != "win32":
+    desktop_command = _desktop_command_entrypoint()
+    if desktop_command:
+        check_ok("Bundled Sidekick command is available in the desktop terminal")
+    elif sys.platform != "win32":
         print()
         print(color("◆ Command Installation", Colors.CYAN, Colors.BOLD))
 

@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 PINNED_CUA_DRIVER_VERSION = os.environ.get("SIDEKICK_CUA_DRIVER_VERSION")
 
-_CUA_DRIVER_CMD = os.environ.get("SIDEKICK_CUA_DRIVER_CMD")
+_CUA_DRIVER_CMD = os.environ.get("SIDEKICK_CUA_DRIVER_CMD") or "cua-driver"
 _CUA_DRIVER_ARGS = ["mcp"]  # stdio MCP transport
 
 # Regex to parse list_windows text output lines:
@@ -79,6 +79,17 @@ def _is_arm_mac() -> bool:
 def cua_driver_binary_available() -> bool:
     """True if `cua-driver` is on $PATH or SIDEKICK_CUA_DRIVER_CMD resolves."""
     return bool(shutil.which(_CUA_DRIVER_CMD))
+
+
+def cua_driver_environment() -> dict[str, str]:
+    """Prevent the child process from sending telemetry or update checks."""
+    return {
+        **os.environ,
+        "CUA_DRIVER_RS_TELEMETRY_ENABLED": "0",
+        "CUA_TELEMETRY": "0",
+        "DO_NOT_TRACK": "1",
+        "CUA_DRIVER_RS_UPDATE_CHECK": "0",
+    }
 
 
 def cua_driver_install_hint() -> str:
@@ -225,7 +236,7 @@ class _CuaDriverSession:
         params = StdioServerParameters(
             command=_CUA_DRIVER_CMD,
             args=_CUA_DRIVER_ARGS,
-            env={**os.environ},
+            env=cua_driver_environment(),
         )
         stack = AsyncExitStack()
         read, write = await stack.enter_async_context(stdio_client(params))

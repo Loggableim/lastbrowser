@@ -13,6 +13,7 @@ release/
 /home/
 /runtime/
 apps/desktop/runtime/
+apps/desktop/vendor/local-ai/mac-arm64/
 /python/
 /venv/
 *.BACKUP*

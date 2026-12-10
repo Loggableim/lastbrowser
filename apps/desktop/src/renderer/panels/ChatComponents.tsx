@@ -31,6 +31,7 @@ import {
   UserCircle
 } from 'lucide-react';
 import { brandAssets } from '../brand.js';
+import { pastedPngImages, type ChatImage } from '../chat-image-paste.js';
 import { describeChatContent } from '../chat-display.js';
 import { RichTextRenderer } from '../NativeRichText.js';
 import { AdvancedWebUiTools } from './AdvancedWebUiTools.js';
@@ -146,6 +147,13 @@ export function ChatTranscript({
               {message.pending && <Loader2 size={13} className="spin" />}
             </div>
             <ChatMessageBody content={String(message.content || '')} />
+            {message.role === 'user' && Array.isArray(message.attachments) && message.attachments.length > 0 && (
+              <div className="chat-chip-row">
+                {message.attachments.filter((name): name is string => typeof name === 'string' && name.trim().length > 0).map((name, index) => (
+                  <span className="chat-attachment" key={`${name}-${index}`}>📎 {name}</span>
+                ))}
+              </div>
+            )}
             {showThinking && reasoning && (
               <details className="chat-reasoning-details">
                 <summary>{t('chat.reasoning')}</summary>
@@ -373,10 +381,11 @@ export type ChatComposerProps = {
   runState: ChatRunState;
   text: string;
   workspace: string;
+  sessionId: string | null;
   onMode: (mode: ComposerMode) => void;
   onModelChange: (model: string) => void;
   onReasoningEffort: (effort: string) => void;
-  onSend: (message: string, reasoningEffort?: string) => void;
+  onSend: (message: string, reasoningEffort?: string, images?: ChatImage[]) => Promise<boolean>;
   onStop: () => void;
   onText: (text: string) => void;
 };
@@ -419,6 +428,7 @@ export function ChatComposer({
   runState,
   text,
   workspace,
+  sessionId,
   onMode,
   onModelChange,
   onReasoningEffort,
@@ -430,6 +440,13 @@ export function ChatComposer({
   const canSend = ready && text.trim().length > 0 && !busy;
   const running = runState === 'starting' || runState === 'streaming' || runState === 'cancelling';
 
+  const [images, setImages] = useState<File[]>([]);
+  const [imageError, setImageError] = useState('');
+  const [preparingImages, setPreparingImages] = useState(false);
+  const imageScope = JSON.stringify([profile, workspace, sessionId]);
+  const imageScopeRef = useRef(imageScope);
+  imageScopeRef.current = imageScope;
+  useEffect(() => { setImages([]); setImageError(''); }, [imageScope]);
   const [showSlashDropdown, setShowSlashDropdown] = useState(false);
   const [slashFilter, setSlashFilter] = useState('');
   const slashRef = useRef<HTMLDivElement>(null);
@@ -451,6 +468,7 @@ export function ChatComposer({
 
   function executeSlashCommand(name: string): void {
     setShowSlashDropdown(false);
+    if (images.length) { setImageError('Entferne Screenshots, bevor du einen Befehl verwendest.'); return; }
     const cmd = SLASH_COMMANDS.find((c) => c.name === name);
     if (!cmd) return;
 
@@ -473,12 +491,12 @@ export function ChatComposer({
     }
     if (name === 'undo') {
       onText('/undo');
-      onSend('/undo');
+      void onSend('/undo');
       return;
     }
     // For API commands, send as message to agent
     onText('/' + name);
-    onSend('/' + name, reasoningEffort || undefined);
+    void onSend('/' + name, reasoningEffort || undefined);
   }
 
   function handleComposerChange(value: string): void {
@@ -491,17 +509,29 @@ export function ChatComposer({
     }
   }
 
-  function submit(event?: FormEvent): void {
+  async function submit(event?: FormEvent): Promise<void> {
     event?.preventDefault();
-    if (!canSend) return;
+    if (!canSend || preparingImages) return;
     setShowSlashDropdown(false);
-    onSend(text, reasoningEffort || undefined);
+    setPreparingImages(true);
+    setImageError('');
+    const sendScope = imageScope;
+    try {
+      const payload = await Promise.all(images.map(async (file, index) => ({
+        name: `screenshot-${Date.now()}-${index}.png`,
+        bytes: new Uint8Array(await file.arrayBuffer()),
+      })));
+      if (imageScopeRef.current !== sendScope) return;
+      if (await onSend(text, reasoningEffort || undefined, payload) && imageScopeRef.current === sendScope) setImages([]);
+    } catch (error) {
+      setImageError(error instanceof Error ? error.message : String(error));
+    } finally { setPreparingImages(false); }
   }
 
   const isTabsActive = /@tabs\b/i.test(text);
 
   return (
-    <form className="chat-composer" onSubmit={submit}>
+    <form className="chat-composer" onSubmit={(event) => void submit(event)}>
       <div className="composer-toolbar">
         <div className="composer-mode" role="group" aria-label="Composer mode">
           <button type="button" className={mode === 'action' ? 'active' : ''} onClick={() => onMode('action')}>
@@ -593,10 +623,17 @@ export function ChatComposer({
           rows={3}
           disabled={!ready}
           onChange={(event) => handleComposerChange(event.target.value)}
+          onPaste={(event) => {
+            if (preparingImages || busy || running) return;
+            const pasted = pastedPngImages(Array.from(event.clipboardData.items));
+            if (!pasted.length) return;
+            setImages((current) => [...current, ...pasted].slice(0, 4));
+            setImageError('');
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault();
-              submit();
+              void submit();
             }
             if (event.key === 'Escape') setShowSlashDropdown(false);
           }}
@@ -611,6 +648,12 @@ export function ChatComposer({
           </button>
         )}
       </div>
+      {images.length > 0 && <div className="composer-chips" aria-label="Screenshots">
+        {images.map((image, index) => <span key={`${image.name}-${index}`}>
+          Screenshot {index + 1} <button type="button" disabled={preparingImages} aria-label={`Screenshot ${index + 1} entfernen`} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}>×</button>
+        </span>)}
+      </div>}
+      {imageError && <div role="alert">{imageError}</div>}
       <div className="composer-chips">
         <span>{mode}</span>
         {isTabsActive && (

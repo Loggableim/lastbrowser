@@ -10990,6 +10990,7 @@ Examples:
         if action == "status":
             import shutil
             import subprocess
+            from tools.computer_use.cua_backend import cua_driver_environment
             path = shutil.which("cua-driver")
             if path:
                 version = ""
@@ -10997,6 +10998,7 @@ Examples:
                     version = subprocess.run(
                         ["cua-driver", "--version"],
                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
+                        env=cua_driver_environment(),
                     ).stdout.strip()
                 except Exception:
                     pass

@@ -79,3 +79,54 @@ describe('local AI verified model storage', () => {
     expect(assessModel(f.model, hardware).usable).toBe(true);
   });
 });
+
+it('assesses Apple Silicon models using the same memory and disk safety margins', () => {
+  const f = fixture(vi.fn());
+  const mac = { ...hardware, platform: 'darwin', arch: 'arm64' };
+  expect(assessModel(f.model, mac).usable).toBe(true);
+  expect(assessModel(f.model, { ...mac, availableRamBytes: 1 }).usable).toBe(false);
+  expect(assessModel(f.model, { ...mac, freeDiskBytes: null }).usable).toBe(false);
+});
+
+it('selects the native macOS executable for CPU and Metal without changing Windows paths', async () => {
+  const { localAiExecutable } = await import('../src/main/local-ai.js');
+  expect(localAiExecutable('/runtime', 'cpu', 'darwin')).toBe(path.join('/runtime', 'mac-arm64', 'llama-server'));
+  expect(localAiExecutable('/runtime', 'metal', 'darwin')).toBe(path.join('/runtime', 'mac-arm64', 'llama-server'));
+  expect(localAiExecutable('/runtime', 'vulkan', 'win32')).toBe(path.join('/runtime', 'vulkan', 'llama-server.exe'));
+});
+
+it('retains the tested backend per Space and safely resolves old or incompatible settings', async () => {
+  const { resolveScopedLocalAiBackend } = await import('../src/main/local-ai-contract.js');
+  const f = fixture(vi.fn());
+  const mutable = f.manager as unknown as { state: { phase: string; modelId: string; backend: string; endpoint: string } };
+  mutable.state.phase = 'ready';
+  mutable.state.modelId = 'test';
+  mutable.state.backend = 'metal';
+  mutable.state.endpoint = 'http://127.0.0.1:11435/v1';
+  f.manager.configure('space-a', 'test', true);
+  const reloaded = new LocalAiManager(f.root, f.root, vi.fn());
+  const scope = reloaded.status('space-a').scope;
+  expect(scope?.backend).toBe('metal');
+  expect(resolveScopedLocalAiBackend(scope, 'test', 'darwin')).toBe('metal');
+  expect(resolveScopedLocalAiBackend(scope, 'test', 'win32')).toBe('cpu');
+  expect(resolveScopedLocalAiBackend(scope, 'another-model', 'darwin')).toBe('cpu');
+  expect(resolveScopedLocalAiBackend({ modelId: 'test' }, 'test', 'darwin')).toBe('cpu');
+  expect(resolveScopedLocalAiBackend({ modelId: 'test', backend: 'vulkan' }, 'test', 'win32')).toBe('vulkan');
+});
+
+it('suggests Metal only after detecting Apple Silicon', async () => {
+  const { suggestLocalAiBackend } = await import('../src/main/local-ai-contract.js');
+  expect(suggestLocalAiBackend({ ...hardware, platform: 'darwin', arch: 'arm64' })).toBe('metal');
+  expect(suggestLocalAiBackend({ ...hardware, platform: 'darwin', arch: 'x64' })).toBe('cpu');
+  expect(suggestLocalAiBackend(hardware)).toBe('cpu');
+  expect(suggestLocalAiBackend(null)).toBe('cpu');
+});
+
+it('does not use a ready runtime for the wrong model or backend', async () => {
+  const { localAiRuntimeMatches } = await import('../src/main/local-ai-contract.js');
+  const ready = { phase: 'ready' as const, modelId: 'test', backend: 'metal' as const };
+  expect(localAiRuntimeMatches(ready, 'test', 'metal')).toBe(true);
+  expect(localAiRuntimeMatches(ready, 'test', 'cpu')).toBe(false);
+  expect(localAiRuntimeMatches(ready, 'other', 'metal')).toBe(false);
+  expect(localAiRuntimeMatches({ ...ready, phase: 'loading' }, 'test', 'metal')).toBe(false);
+});

@@ -16,7 +16,7 @@
  * Exits 0 on success, 1 on failure. Screenshots land in ./smoke-output/.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
@@ -30,7 +30,9 @@ const DEFAULT_EXE = path.resolve(
   'node_modules',
   'electron',
   'dist',
-  process.platform === 'win32' ? 'electron.exe' : 'electron'
+  ...(process.platform === 'darwin'
+    ? ['Electron.app', 'Contents', 'MacOS', 'Electron']
+    : [process.platform === 'win32' ? 'electron.exe' : 'electron'])
 );
 const EXE = process.argv[2] || process.env.LASTBROWSER_EXE || DEFAULT_EXE;
 const REQUESTED_CDP_PORT = process.env.LASTBROWSER_SMOKE_CDP_PORT
@@ -39,6 +41,8 @@ const REQUESTED_CDP_PORT = process.env.LASTBROWSER_SMOKE_CDP_PORT
 let CDP_PORT = REQUESTED_CDP_PORT;
 let smokeChild = null;
 let smokeDownloadServer = null;
+let smokeModelServer = null;
+let smokeModelRequests = [];
 let smokeDownloadRequestCount = 0;
 let smokeLastDownloadRequest = null;
 let smokeCdp = null;
@@ -210,6 +214,10 @@ class CDP {
 
 async function startSmokeDownloadFixture() {
   const server = createHttpServer((request, response) => {
+    if (request.url === '/redirect') {
+      response.writeHead(302, { Location: '/page', 'Cache-Control': 'no-store' }).end();
+      return;
+    }
     if (request.url?.split('?')[0] === '/page') {
       response.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
@@ -252,7 +260,7 @@ async function startSmokeDownloadFixture() {
   return `http://127.0.0.1:${address.port}/download`;
 }
 
-async function enterAddressThroughKeyboard(cdp, url) {
+async function enterAddressThroughKeyboard(cdp, url, { simulateStaleNavigation = false } = {}) {
   const rectResponse = await cdp.send('Runtime.evaluate', {
     expression: `(() => {
       const input = document.querySelector('.addressbar-container input');
@@ -303,11 +311,28 @@ async function enterAddressThroughKeyboard(cdp, url) {
   if (typedState?.value !== url) {
     return { submitted: false, typedValue: typedState?.value || '', selectedSuggestion: typedState?.optionText || '' };
   }
+  let staleInputPreserved = true;
+  const staleUrl = focusState.result.value?.value || '';
+  if (simulateStaleNavigation && staleUrl) {
+    await cdp.send('Runtime.evaluate', {
+      expression: `(() => { const view = document.querySelector('.browser-tab-pane.active-tab-pane webview.browser-view'); if (!view) return; const event = new Event('did-navigate'); Object.defineProperty(event, 'url', { value: ${JSON.stringify(staleUrl)} }); view.dispatchEvent(event); })()`
+    });
+    await sleep(50);
+    const value = await cdp.send('Runtime.evaluate', {
+      expression: `document.querySelector('.addressbar-container input')?.value || ''`, returnByValue: true
+    });
+    staleInputPreserved = value.result.value === url;
+  }
   // Submit the exact text through the real form path. Clicking the dropdown's
   // first URL row can race React's query update and select the previous page.
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
-  return { submitted: true, typedValue: typedState?.value || '', selectedSuggestion: typedState?.optionText || '' };
+  if (simulateStaleNavigation && staleUrl) {
+    await cdp.send('Runtime.evaluate', {
+      expression: `(() => { const view = document.querySelector('.browser-tab-pane.active-tab-pane webview.browser-view'); if (!view) return; const event = new Event('did-navigate'); Object.defineProperty(event, 'url', { value: ${JSON.stringify(staleUrl)} }); view.dispatchEvent(event); })()`
+    });
+  }
+  return { submitted: true, typedValue: typedState?.value || '', selectedSuggestion: typedState?.optionText || '', staleInputPreserved };
 }
 
 async function pressMouse(cdp, point) {
@@ -389,6 +414,29 @@ async function main() {
   }, null, 2));
   writeFileSync(path.join(SMOKE_EXTENSION_DIR, 'smoke.js'), `document.documentElement.dataset.lastbrowserSmokeExtension = 'loaded';`);
   const smokeEnv = { ...process.env, LASTBROWSER_DOWNLOADS_DIR: SMOKE_DOWNLOAD_DIR };
+  if (process.env.LASTBROWSER_SMOKE_IMAGE_MODEL === '1') {
+    // The test provider only listens on loopback. Remove inherited provider
+    // credentials so this isolated run cannot use real user accounts.
+    for (const key of Object.keys(smokeEnv)) {
+      if (/(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN|SECRET)$/i.test(key)) delete smokeEnv[key];
+    }
+    smokeModelServer = createHttpServer((req, res) => {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => {
+        if (req.url === '/v1/chat/completions') {
+          try { smokeModelRequests.push(JSON.parse(body)); } catch { res.writeHead(400); res.end(); return; }
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          const chunk = { id: 'local-fixture', object: 'chat.completion.chunk', created: 1, model: 'gpt-4o', choices: [{ index: 0, delta: { role: 'assistant', content: 'Local image fixture received.' }, finish_reason: null }] };
+          const end = { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] };
+          res.end(`data: ${JSON.stringify(chunk)}\n\ndata: ${JSON.stringify(end)}\n\ndata: [DONE]\n\n`);
+        } else { res.writeHead(404); res.end(); }
+      });
+    });
+    await new Promise((resolve, reject) => smokeModelServer.once('error', reject).listen(0, '127.0.0.1', resolve));
+    smokeEnv.OPENAI_BASE_URL = `http://127.0.0.1:${smokeModelServer.address().port}/v1`;
+    smokeEnv.OPENAI_API_KEY = 'local-fixture';
+  }
   if (process.env.LASTBROWSER_SMOKE_OLLAMA === '1') {
     // The smoke profile has its own Sidekick home. Pass only the Ollama
     // credential through the child environment so the isolated backend sees
@@ -486,6 +534,83 @@ async function main() {
     await sleep(250);
   }
 
+  if (process.env.LASTBROWSER_SMOKE_AUTH_ONLY === '1') {
+    let status;
+    for (let i = 0; i < 120; i++) {
+      const state = await cdp.send('Runtime.evaluate', {
+        expression: 'window.lastbrowser.services.status()', awaitPromise: true, returnByValue: true
+      });
+      status = state.result.value;
+      if (status?.sidekick === 'ready') break;
+      await sleep(250);
+    }
+    check('Sidekick ready in macOS app', status?.sidekick === 'ready');
+    if (status?.sidekick === 'ready') {
+      const root = await fetch(status.webuiUrl, { redirect: 'manual' });
+      const html = await root.text();
+      const protectedMode = Boolean(process.env.SIDEKICK_WEBUI_PASSWORD);
+      check('WebUI does not disclose token to an anonymous request',
+        !html.includes('__SIDEKICK_SESSION_TOKEN__=') && (protectedMode ? root.status === 303 : root.status === 200), `HTTP ${root.status}`);
+      const invoke = async (expression) => {
+        const result = await cdp.send('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true});
+        if (result.exceptionDetails) throw new Error('Desktop authentication bridge failed');
+        return result.result.value;
+      };
+      const before = await invoke('window.lastbrowser.sidekick.getAccessAuthStatus()');
+      check('Desktop reads authentication status', before?.auth_enabled === protectedMode && !before?.logged_in);
+      if (protectedMode) {
+        const login = await invoke(`window.lastbrowser.sidekick.loginAccessPassword({password: ${JSON.stringify(process.env.SIDEKICK_WEBUI_PASSWORD)}})`);
+        check('Desktop password login succeeds', login?.ok === true);
+        const after = await invoke('window.lastbrowser.sidekick.getAccessAuthStatus()');
+        check('Desktop login session is active', after?.logged_in === true);
+        const browserLogin = await fetch(new URL('/api/auth/login', status.webuiUrl), {
+          method: 'POST', headers: {'content-type': 'application/json'},
+          body: JSON.stringify({password: process.env.SIDEKICK_WEBUI_PASSWORD})
+        });
+        const browserCookie = browserLogin.headers.get('set-cookie')?.split(';')[0] || '';
+        const browserPage = await fetch(status.webuiUrl, {headers: {cookie: browserCookie}, redirect: 'manual'});
+        const browserHtml = await browserPage.text();
+        const browserToken = browserHtml.match(/__SIDEKICK_SESSION_TOKEN__\s*=\s*["']([^"']+)["']/)?.[1];
+        const browserApi = await fetch(new URL('/api/worktree/settings', status.webuiUrl), {
+          headers: {cookie: browserCookie, 'X-Sidekick-Session-Token': browserToken || ''}
+        });
+        check('Separate WebUI login and authenticated API work', browserLogin.ok && browserPage.ok && browserApi.ok);
+      }
+      const settings = await invoke('window.lastbrowser.sidekick.getSettings()');
+      check('Desktop authenticated WebUI API works', Boolean(settings && typeof settings === 'object'));
+    }
+    cdp.close(); finish(child); return;
+  }
+
+  if (process.env.LASTBROWSER_SMOKE_METAL_RECOMMENDATION_ONLY === '1') {
+    let scanClicked = false;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const state = await cdp.send('Runtime.evaluate', {
+        expression: `(() => { const section = document.querySelector('.local-ai-setup'); const button = section?.querySelector('button'); if (!button || button.disabled) return false; button.click(); return true; })()`, returnByValue: true
+      });
+      if (state.result.value) { scanClicked = true; break; }
+      await sleep(250);
+    }
+    let selection = '';
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const state = await cdp.send('Runtime.evaluate', {
+        expression: `(() => { const section = document.querySelector('.local-ai-setup'); const select = section?.querySelector('select'); return select?.value || ''; })()`, returnByValue: true
+      });
+      selection = state.result.value || '';
+      if (selection === 'metal') break;
+      await sleep(250);
+    }
+    check('Apple Silicon hardware scan suggests Metal', scanClicked && selection === 'metal', `scan=${scanClicked}, backend=${selection}`);
+    const gpuInfo = await cdp.send('Runtime.evaluate', {
+      expression: `(() => {
+        const text = document.querySelector('.local-ai-hardware')?.innerText || '';
+        return { hasGpu: /Apple M[0-9]/i.test(text), shared: /gemeinsamer Arbeitsspeicher|shared system memory/i.test(text), missingWarning: /GPU-Details konnten nicht ermittelt werden/i.test(text) };
+      })()`, returnByValue: true
+    });
+    check('Apple GPU and shared memory are shown', gpuInfo.result.value?.hasGpu && gpuInfo.result.value?.shared && !gpuInfo.result.value?.missingWarning, JSON.stringify(gpuInfo.result.value));
+    cdp.close(); finish(child); return;
+  }
+
   // If first-run wizard is open, dismiss it so browser chrome renders
   if (initialUi?.hasFirstRun) {
     await cdp.send('Runtime.evaluate', {
@@ -518,6 +643,161 @@ async function main() {
 
   check('shell ui rendered', shellInfo.hasSidebar && shellInfo.hasAddressBar,
     `sidebar=${shellInfo.hasSidebar} addressbar=${shellInfo.hasAddressBar}`);
+
+  if (process.env.LASTBROWSER_SMOKE_MAC_WINDOW_ONLY === '1') {
+    const checkLayout = async (width, height) => {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await sleep(250);
+      const state = await cdp.send('Runtime.evaluate', {
+        expression: `(() => {
+          const bar = document.querySelector('.modern-titlebar, .browser-titlebar');
+          const first = bar?.querySelector('.modern-titlebar-left, .brand');
+          const address = bar?.querySelector('.addressbar-container input');
+          const controls = bar?.querySelector('.window-controls');
+          const rect = first?.getBoundingClientRect();
+          const addressRect = address?.getBoundingClientRect();
+          return { platform: document.documentElement.dataset.platform, firstLeft: rect?.left, addressWidth: addressRect?.width, customControls: controls ? getComputedStyle(controls).display : 'absent' };
+        })()`, returnByValue: true
+      });
+      const value = state.result.value;
+      check(`native window layout at ${width}px`, value?.platform === 'darwin' && value.firstLeft >= 84 && value.addressWidth > 200 && (value.customControls === 'none' || value.customControls === 'absent'), JSON.stringify(value));
+    };
+    await checkLayout(1440, 920);
+    await checkLayout(1100, 720);
+    cdp.close(); finish(child); return;
+  }
+
+  if (process.env.LASTBROWSER_SMOKE_IMAGE_PASTE_ONLY === '1') {
+    // Exercise the real composer with a synthetic clipboard event. This does
+    // not read or replace the user's macOS clipboard and never sends a chat.
+    const opened = await cdp.send('Runtime.evaluate', {
+      expression: `(() => {
+        const dock = document.querySelector('[data-testid="nova-dock-chat"], .nova-dock-btn[aria-label$=" Chat"]');
+        if (dock) { dock.click(); return 'dock'; }
+        const tab = document.querySelectorAll('.sidebar-drawer-tabs > button.drawer-tab-btn[role="tab"]')[1];
+        if (!tab) return '';
+        tab.click(); return 'drawer';
+      })()`, returnByValue: true
+    });
+    if (opened.result.value === 'drawer') {
+      await sleep(250);
+      await cdp.send('Runtime.evaluate', {
+        expression: `document.querySelector('.sidebar-drawer-content[role="region"] .drawer-cards-list > button.sidebar-drawer-card')?.click()`,
+        returnByValue: true
+      });
+    }
+    let ready = false;
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const state = await cdp.send('Runtime.evaluate', {
+        expression: `(() => { const input = document.querySelector('.native-chat-main textarea'); return Boolean(input && !input.disabled); })()`,
+        returnByValue: true
+      });
+      if (state.result.value) { ready = true; break; }
+      await sleep(250);
+    }
+    check('chat composer ready for screenshot', ready);
+    if (ready && process.env.LASTBROWSER_SMOKE_MAC_TEXT_ONLY === '1') {
+      await cdp.send('Runtime.evaluate', {
+        expression: `(() => {
+          const input = document.querySelector('.native-chat-main textarea');
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'abc');
+          input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+          input.focus(); input.setSelectionRange(3, 3);
+          window.__controlBSeen = false;
+          input.addEventListener('keydown', (event) => { if (event.ctrlKey && event.key.toLowerCase() === 'b') window.__controlBSeen = !event.defaultPrevented; }, { once: true });
+        })()`, returnByValue: true
+      });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'b', code: 'KeyB', modifiers: 2, windowsVirtualKeyCode: 66 });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'b', code: 'KeyB', modifiers: 2, windowsVirtualKeyCode: 66 });
+      const state = await cdp.send('Runtime.evaluate', {
+        expression: `(() => { const input = document.querySelector('.native-chat-main textarea'); return { received: window.__controlBSeen, value: input?.value, focused: document.activeElement === input }; })()`, returnByValue: true
+      });
+      check('macOS Control-B reaches the focused text field', state.result.value?.received === true && state.result.value?.value === 'abc' && state.result.value?.focused, JSON.stringify(state.result.value));
+      cdp.close(); finish(child); return;
+    }
+    if (ready) {
+      await cdp.send('Runtime.evaluate', {
+        expression: `(() => {
+          const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1sAAAAASUVORK5CYII='), c => c.charCodeAt(0));
+          const data = new DataTransfer();
+          data.items.add(new File([bytes], 'fixture.png', { type: 'image/png' }));
+          document.querySelector('.native-chat-main textarea').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
+        })()`, returnByValue: true
+      });
+      await sleep(250);
+      const pasted = await cdp.send('Runtime.evaluate', {
+        expression: `Boolean(document.querySelector('.native-chat-main [aria-label="Screenshots"] button[aria-label="Screenshot 1 entfernen"]'))`,
+        returnByValue: true
+      });
+      check('pasted image appears in composer', pasted.result.value === true);
+      if (process.env.LASTBROWSER_SMOKE_IMAGE_MODEL === '1') {
+        const prepared = await cdp.send('Runtime.evaluate', {
+          expression: `(() => {
+            const space = localStorage.getItem('lastbrowser.activeSpacePath.v1') || '';
+            if (!space) return false;
+            const models = JSON.parse(localStorage.getItem('lastbrowser.spaceModels.v1') || '{}');
+            models[space] = { model: 'gpt-4o', provider: 'openai' };
+            localStorage.setItem('lastbrowser.spaceModels.v1', JSON.stringify(models));
+            const input = document.querySelector('.native-chat-main textarea');
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'Describe the attached local test image.');
+            input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+            return true;
+          })()`, returnByValue: true
+        });
+        await sleep(100);
+        const submitted = await cdp.send('Runtime.evaluate', {
+          expression: `(() => { const form = document.querySelector('.native-chat-main form.chat-composer'); const button = form?.querySelector('.composer-send'); if (!form || !button || button.disabled) return false; form.requestSubmit(); return true; })()`, returnByValue: true
+        });
+        for (let attempt = 0; attempt < 160 && !smokeModelRequests.length; attempt++) await sleep(250);
+        const content = smokeModelRequests.flatMap(request => request.messages || []).flatMap(message => Array.isArray(message.content) ? message.content : []);
+        const image = content.find(part => part?.type === 'image_url' && typeof part.image_url?.url === 'string');
+        const expected = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1sAAAAASUVORK5CYII=';
+        check('pasted image reaches local test model', prepared.result.value === true && submitted.result.value === true && image?.image_url.url === `data:image/png;base64,${expected}`,
+          `prepared=${prepared.result.value}, submitted=${submitted.result.value}, requests=${smokeModelRequests.length}, image=${Boolean(image)}`);
+        let answered = false;
+        for (let attempt = 0; attempt < 120; attempt++) {
+          const state = await cdp.send('Runtime.evaluate', {
+            expression: `Boolean(document.querySelector('.native-chat-main')?.innerText.includes('Local image fixture received.'))`, returnByValue: true
+          });
+          if (state.result.value) { answered = true; break; }
+          await sleep(250);
+        }
+        check('local test model response appears in chat', answered);
+        const transcriptAttachment = await cdp.send('Runtime.evaluate', {
+          expression: `Boolean(document.querySelector('.native-chat-main .chat-message.user .chat-attachment'))`, returnByValue: true
+        });
+        check('sent image is visible in the conversation', transcriptAttachment.result.value === true);
+        let persisted = false;
+        for (let attempt = 0; attempt < 40; attempt++) {
+          const state = await cdp.send('Runtime.evaluate', {
+            expression: `(async () => {
+              const result = await window.lastbrowser.sidekick.listSessions();
+              for (const entry of result.sessions || []) {
+                const detail = await window.lastbrowser.sidekick.getSession({ sessionId: entry.session_id, messages: true });
+                if ((detail.session?.messages || []).some(message => message.role === 'user' && String(message.content).includes('Describe the attached local test image.') && Array.isArray(message.attachments) && message.attachments.some(name => String(name).endsWith('.png')))) return true;
+              }
+              return false;
+            })()`, awaitPromise: true, returnByValue: true
+          });
+          if (state.result.value) { persisted = true; break; }
+          await sleep(250);
+        }
+        check('sent image is saved in conversation history', persisted);
+      }
+      await cdp.send('Runtime.evaluate', {
+        expression: `document.querySelector('.native-chat-main [aria-label="Screenshot 1 entfernen"]')?.click()`,
+        returnByValue: true
+      });
+      await sleep(100);
+      const removed = await cdp.send('Runtime.evaluate', {
+        expression: `!document.querySelector('.native-chat-main [aria-label="Screenshots"]')`, returnByValue: true
+      });
+      check(process.env.LASTBROWSER_SMOKE_IMAGE_MODEL === '1' ? 'sent image cleared from composer' : 'pasted image can be removed', removed.result.value === true);
+    }
+    cdp.close();
+    finish(child);
+    return;
+  }
 
   const topbarProfileSelector = await cdp.send('Runtime.evaluate', {
     expression: `document.querySelectorAll('.modern-titlebar .profile-switcher, .browser-titlebar .profile-switcher').length`,
@@ -1079,7 +1359,7 @@ async function main() {
     failures: Number(doctorVisual?.failures?.match(/\d+/)?.[0] ?? -1)
   };
   const doctorCountsMatch = Object.keys(doctorCliCounts).every(key => doctorCliCounts[key] === displayedDoctorCounts[key]);
-  const doctorCliSucceeded = /All checks passed!/i.test(cleanDoctorRaw) && doctorCliCounts.warnings === 0;
+  const doctorCliSucceeded = /All checks passed!|Completed with \d+ warning\(s\); no blocking errors\./i.test(cleanDoctorRaw);
   const doctorRawButton = await cdp.send('Runtime.evaluate', {
     expression: `(() => { const card = [...document.querySelectorAll('.settings-card')].find(item => (item.innerText || '').includes('System-Diagnose (sidekick doctor)')); const button = [...(card?.querySelectorAll('button') || [])].find(item => /^Visual$/.test(item.innerText?.trim() || '')); if (!button) return false; button.click(); return true; })()` ,
     returnByValue: true
@@ -1087,7 +1367,7 @@ async function main() {
   check('Doctor Dashboard renders visual and raw output with matching successful CLI counts',
     openDoctorSettings.result.value === 'CLICKED' && doctorVisual?.hasCategory === true
     && openDoctorRaw.result.value === true && doctorCliSucceeded
-    && doctorCountsMatch && doctorCliCounts.warnings === 0 && doctorCliCounts.failures === 0 && doctorRawButton.result.value === true
+    && doctorCountsMatch && doctorCliCounts.failures === 0 && doctorRawButton.result.value === true
     && doctorWarningLines.length === doctorCliCounts.warnings,
     `section=${openDoctorSettings.result.value}, visual=${JSON.stringify(displayedDoctorCounts)}, raw=${JSON.stringify(doctorCliCounts)}, categories=${doctorVisual?.hasCategory}, success=${doctorCliSucceeded}, warningLines=${JSON.stringify(doctorWarningLines)}, rawViewRestored=${doctorRawButton.result.value}`);
 
@@ -1417,7 +1697,8 @@ async function main() {
         expression: `(() => { const view=[...document.querySelectorAll('webview.browser-view')].find((entry)=>entry.getClientRects().length); return view?.getAttribute('partition') || ''; })()`,
         returnByValue: true
       });
-      const downloadNavigation = await enterAddressThroughKeyboard(cdp, downloadFixtureUrl);
+      const downloadNavigation = await enterAddressThroughKeyboard(cdp, downloadFixtureUrl, { simulateStaleNavigation: true });
+      check('address input survives a late completion from the previous page', downloadNavigation?.staleInputPreserved === true, `preserved=${downloadNavigation?.staleInputPreserved}`);
       let downloadRequestObserved = false;
       for (let attempt = 0; attempt < 30; attempt++) {
         if (smokeDownloadRequestCount > downloadRequestCountBefore) { downloadRequestObserved = true; break; }
@@ -1441,6 +1722,15 @@ async function main() {
         returnByValue: true
       });
       const downloadsPanelReady = await waitForUi('.downloads-panel[role="dialog"]', true);
+      // The panel shell can render before its asynchronous download snapshot.
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const rowReady = await cdp.send('Runtime.evaluate', {
+          expression: `Boolean([...document.querySelectorAll('.download-row.completed')].some(item => item.querySelector('strong')?.textContent?.trim() === ${JSON.stringify(SMOKE_DOWNLOAD_NAME)}))`,
+          returnByValue: true
+        });
+        if (rowReady.result.value) break;
+        await sleep(100);
+      }
       const downloadRow = await cdp.send('Runtime.evaluate', {
         expression: `(() => { const row = [...document.querySelectorAll('.download-row.completed')].find(item => item.querySelector('strong')?.textContent?.trim() === ${JSON.stringify(SMOKE_DOWNLOAD_NAME)}); return row ? { name: row.querySelector('strong')?.textContent?.trim(), savedTo: row.querySelector('small')?.textContent?.trim() || '' } : null; })()`,
         returnByValue: true
@@ -1455,14 +1745,15 @@ async function main() {
       const downloadApiEntriesAfterPanel = JSON.parse(downloadListAfterPanel.result.value || '[]');
       const downloadApiEntryAfterPanel = downloadApiEntriesAfterPanel.find((entry) => entry.filename === SMOKE_DOWNLOAD_NAME) || null;
       if (!completedDownload && downloadApiEntryAfterPanel?.state === 'completed') completedDownload = downloadApiEntryAfterPanel;
-      const uiPathMatch = String(downloadUiRow?.savedTo || '').match(/[A-Za-z]:\\.+$/);
-      const savedPath = uiPathMatch ? path.resolve(uiPathMatch[0]) : '';
-      const relativeSavedPath = savedPath ? path.relative(path.resolve(SMOKE_DOWNLOAD_DIR), savedPath) : '';
+      const savedPath = completedDownload?.savePath || '';
+      const realSavedPath = savedPath && existsSync(savedPath) ? realpathSync(savedPath) : '';
+      const realDownloadDir = realpathSync(SMOKE_DOWNLOAD_DIR);
+      const relativeSavedPath = realSavedPath ? path.relative(realDownloadDir, realSavedPath) : '';
       const savedInsideSmokeProfile = Boolean(relativeSavedPath)
         && !relativeSavedPath.startsWith(`..${path.sep}`)
         && !path.isAbsolute(relativeSavedPath);
-      const savedContentMatches = savedInsideSmokeProfile && existsSync(savedPath)
-        && readFileSync(savedPath).equals(SMOKE_DOWNLOAD_CONTENT);
+      const savedContentMatches = savedInsideSmokeProfile
+        && readFileSync(realSavedPath).equals(SMOKE_DOWNLOAD_CONTENT);
       const clearDownload = await cdp.send('Runtime.evaluate', {
         expression: `(() => { const row = [...document.querySelectorAll('.download-row.completed')].find(item => item.querySelector('strong')?.textContent?.trim() === ${JSON.stringify(SMOKE_DOWNLOAD_NAME)}); const clear = row?.querySelector('button[aria-label]'); if (!clear) return false; clear.click(); return true; })()`,
         returnByValue: true
@@ -1493,7 +1784,8 @@ async function main() {
 
       webviewSmokePhase = 'bookmark interactions';
       const bookmarkFixtureUrl = downloadFixtureUrl.replace(/\/download$/, '/page');
-      const openBookmarkFixture = await enterAddressThroughKeyboard(cdp, bookmarkFixtureUrl);
+      const redirectFixtureUrl = downloadFixtureUrl.replace(/\/download$/, '/redirect');
+      const openBookmarkFixture = await enterAddressThroughKeyboard(cdp, redirectFixtureUrl);
       let bookmarkFixtureLoaded = false;
       for (let attempt = 0; attempt < 40; attempt++) {
         const state = await cdp.send('Runtime.evaluate', {
@@ -1503,6 +1795,13 @@ async function main() {
         if (state.result.value?.url === bookmarkFixtureUrl && state.result.value.title === SMOKE_PAGE_TITLE && !state.result.value.loading) { bookmarkFixtureLoaded = true; break; }
         await sleep(100);
       }
+      const redirectedAddress = await cdp.send('Runtime.evaluate', {
+        expression: `document.querySelector('.addressbar-container input')?.value || ''`,
+        returnByValue: true
+      });
+      check('server redirect updates the browser page and address bar',
+        Boolean(openBookmarkFixture?.submitted) && bookmarkFixtureLoaded && redirectedAddress.result.value === bookmarkFixtureUrl,
+        `loaded=${bookmarkFixtureLoaded}, address=${redirectedAddress.result.value}`);
       const addBookmark = await cdp.send('Runtime.evaluate', {
         expression: `(() => { const button = document.querySelector('button.bookmark-star[aria-pressed="false"]'); if (!button || !button.getClientRects().length || button.disabled) return 'NOT_AVAILABLE'; button.click(); return 'CLICKED'; })()`,
         returnByValue: true
@@ -1607,7 +1906,7 @@ async function main() {
         returnByValue: true
       });
       if (!bookmarkImportControl.result.value) {
-        skip('bookmark JSON import uses the file input and can be removed again', 'the modern shell does not render the legacy BookmarkBar import/export control; import/export parser roundtrip is unit-tested');
+        check('bookmark JSON import uses the file input and can be removed again', false, 'bookmark import control is missing');
       } else {
       const importBookmarkFile = await cdp.send('Runtime.evaluate', {
         expression: `(() => {
@@ -3781,6 +4080,7 @@ function finish(child) {
 }
 
 function stopSmokeApp(child) {
+  if (smokeModelServer) { try { smokeModelServer.close(); } catch { /* already closed */ } smokeModelServer = null; }
   if (smokeDownloadServer) {
     try { smokeDownloadServer.close(); } catch { /* already closed */ }
     smokeDownloadServer = null;

@@ -17,6 +17,7 @@ export type ServiceLayout = {
   webuiMode: 'monorepo';
   pythonExe: string;
   bridgeToken: string;
+  webuiSessionToken: string;
 };
 
 export type ServiceStatus = {
@@ -80,15 +81,17 @@ export function buildSidecarLaunch(layout: ServiceLayout, webuiPort: number): Si
 export function resolveServiceLayout(
   resourcesDir: string,
   runtimeRoot = defaultRuntimeRoot(),
-  env: Partial<Record<'LASTBROWSER_WEBUI_PYTHON' | 'HERMES_WEBUI_PYTHON', string>> = process.env
+  env: Partial<Record<'LASTBROWSER_WEBUI_PYTHON' | 'HERMES_WEBUI_PYTHON', string>> = process.env,
+  platform: NodeJS.Platform = process.platform
 ): ServiceLayout {
   const normalizedResources = path.normalize(resourcesDir);
   const runtimeDir = path.join(runtimeRoot, 'runtime');
   const servicesDir = path.join(normalizedResources, 'services');
   const bundledSidekickDir = path.join(servicesDir, 'sidekick');
   const webuiDir = bundledSidekickDir;
-  const resourcesPythonExe = path.join(normalizedResources, 'runtime', 'python', 'python.exe');
-  const workspacePythonExe = path.join(normalizedResources, 'apps', 'desktop', 'runtime', 'python', 'python.exe');
+  const pythonPath = platform === 'win32' ? ['python.exe'] : ['bin', 'python3'];
+  const resourcesPythonExe = path.join(normalizedResources, 'runtime', 'python', ...pythonPath);
+  const workspacePythonExe = path.join(normalizedResources, 'apps', 'desktop', 'runtime', 'python', ...pythonPath);
   const bundledPythonExe = existsSync(resourcesPythonExe)
     ? resourcesPythonExe
     : existsSync(workspacePythonExe)
@@ -111,7 +114,8 @@ export function resolveServiceLayout(
     webuiServer: sidekickEntry,
     webuiMode: 'monorepo',
     pythonExe: env.LASTBROWSER_WEBUI_PYTHON || env.HERMES_WEBUI_PYTHON || bundledPythonExe,
-    bridgeToken: randomBytes(24).toString('hex')
+    bridgeToken: randomBytes(24).toString('hex'),
+    webuiSessionToken: randomBytes(32).toString('hex')
   };
 }
 
@@ -120,6 +124,7 @@ export function buildSidecarEnvironment(layout: ServiceLayout, webuiPort: number
   const webuiBaseUrl = `http://127.0.0.1:${webuiPortValue}`;
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    PATH: [path.dirname(layout.pythonExe), process.env.PATH].filter(Boolean).join(path.delimiter),
     LASTBROWSER_HOME: layout.runtimeDir,
     LASTBROWSER_WEBUI_AGENT_DIR: layout.sidekickDir,
     LASTBROWSER_WEBUI_STATE_DIR: path.join(layout.runtimeDir, 'webui'),
@@ -152,6 +157,7 @@ export function buildSidecarEnvironment(layout: ServiceLayout, webuiPort: number
       ? `${layout.sidekickDir}${path.delimiter}${process.env.PYTHONPATH}`
       : layout.sidekickDir
   };
+  delete env.SIDEKICK_DESKTOP_SESSION_TOKEN;
   if (isCdpEnabled()) {
     const cdpPort = String(resolveCdpPort());
     const cdpUrl = formatCdpUrl(Number(cdpPort));
@@ -624,6 +630,7 @@ export class SidecarServices {
 
     const webuiUrl = `http://127.0.0.1:${webuiPort}`;
     const env = buildSidecarEnvironment(this.layout, webuiPort);
+    env.SIDEKICK_DESKTOP_SESSION_TOKEN = this.layout.webuiSessionToken;
     this.status = { ...this.status, webuiUrl, port: webuiPort, webuiHealth: 'checking', lastError: null };
 
     try {

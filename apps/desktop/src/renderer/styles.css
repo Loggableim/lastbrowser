@@ -281,6 +281,16 @@ html.theme-oled .browser-start-card {
   -webkit-app-region: drag;
 }
 
+/* Reserve space for the native macOS traffic lights. */
+html[data-platform='darwin'] .browser-titlebar,
+html[data-platform='darwin'] .modern-titlebar {
+  padding-left: 84px;
+}
+
+html[data-platform='darwin'] .window-controls {
+  display: none;
+}
+
 .browser-titlebar.is-maximized,
 .browser-titlebar.is-maximized .brand,
 .browser-titlebar.is-maximized .tabbar,
@@ -9883,6 +9893,12 @@ html.theme-light .browser-start-search input {
   grid-template-rows: unset;
   height: 100vh;
   overflow: hidden;
+}
+
+.modern-mode > .bookmark-bar {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 2px 12px 4px;
 }
 
 /* ─── Unified Ultra-Slim Modern Titlebar ──────────────────────────────────── */

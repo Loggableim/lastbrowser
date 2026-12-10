@@ -175,12 +175,13 @@ declare global {
 declare global {
   interface Window {
     lastbrowser: {
+      platform: NodeJS.Platform;
       localAi: {
         status: (workspace: string) => Promise<import('../main/local-ai-contract.js').LocalAiState>;
         scan: () => Promise<import('../main/local-ai-contract.js').HardwareReport>;
         download: (id: string) => Promise<void>;
         cancel: () => Promise<void>;
-        start: (id: string, backend: 'cpu' | 'vulkan') => Promise<void>;
+        start: (id: string, backend: 'cpu' | 'vulkan' | 'metal') => Promise<void>;
         stop: () => Promise<void>;
         remove: (id: string) => Promise<void>;
         clearSpace: (workspace: string) => Promise<void>;
@@ -282,6 +283,7 @@ declare global {
           useSpaceDefault?: boolean;
           sessionId?: string | null;
           message: string;
+          images?: Array<{ name: string; bytes: Uint8Array }>;
           model?: string;
           modelProvider?: string | null;
           profile?: string;

@@ -15,10 +15,10 @@ function readRendererFile(fileName: string): string {
 describe('Phase 14: Unified Extension & Skill Hub (Zwei-Säulen-Architektur)', () => {
   describe('1. Globaler Shortcut & Central Entry Point', () => {
     it('maps Ctrl+Shift+X and Cmd+Shift+X to open-extensions action', () => {
-      expect(matchBrowserShortcut({ type: 'keyDown', key: 'x', control: true, shift: true })).toEqual({
+      expect(matchBrowserShortcut({ type: 'keyDown', key: 'x', control: true, shift: true }, 'win32')).toEqual({
         action: 'open-extensions'
       });
-      expect(matchBrowserShortcut({ type: 'keyDown', key: 'X', meta: true, shift: true })).toEqual({
+      expect(matchBrowserShortcut({ type: 'keyDown', key: 'X', meta: true, shift: true }, 'darwin')).toEqual({
         action: 'open-extensions'
       });
     });

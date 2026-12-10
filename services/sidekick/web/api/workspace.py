@@ -653,7 +653,7 @@ def resolve_trusted_workspace(path: str | Path | None = None) -> Path:
     #     safe without requiring the user to add them to the workspace list.
     try:
         from web.api.space_engine import SPACES_ROOT as _spaces_root
-        candidate.relative_to(_spaces_root)
+        candidate.relative_to(_spaces_root.expanduser().resolve())
         return candidate
     except (ImportError, ValueError):
         pass

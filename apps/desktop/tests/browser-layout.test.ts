@@ -164,7 +164,7 @@ describe('browser shell layout', () => {
   it('binds webview navigation and title events to the tab that owns the webview', () => {
     const source = readRendererFile('App.tsx');
 
-    expect(source).toContain('function updateUrl(tabId: string, url: string): void');
+    expect(source).toContain('function updateUrl(tabId: string, url: string, isCurrent?: () => boolean): void');
     expect(source).toContain('function updateTitle(tabId: string, title: string): void');
     // React ignores webview event props (onDidNavigate & friends) — verified:
     // the address bar kept the old URL after the guest had already navigated,
@@ -173,7 +173,7 @@ describe('browser shell layout', () => {
     expect(source).toContain("view.addEventListener('did-navigate', onNavigate)");
     expect(source).toContain("view.addEventListener('did-navigate-in-page', onNavigate)");
     expect(source).toContain("view.addEventListener('page-title-updated', onTitle)");
-    expect(source).toContain('onWebviewNavigate(activeTab.id, url)');
+    expect(source).toContain('onWebviewNavigate(activeTab.id, url, () => guard.isCurrent(revision))');
     expect(source).toContain('onWebviewTitle(activeTab.id, title)');
     expect(source).not.toContain('onDidNavigate={(event) =>');
     expect(source).toContain('const guestWebview = el as Electron.WebviewTag');

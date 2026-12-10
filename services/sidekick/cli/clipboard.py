@@ -17,6 +17,7 @@ import logging
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from runtime._compat.shim_constants import is_wsl as _is_wsl
@@ -76,12 +77,18 @@ def _macos_has_image() -> bool:
 def _macos_pngpaste(dest: Path) -> bool:
     """Use pngpaste (brew install pngpaste) — fastest, cleanest."""
     try:
-        r = subprocess.run(
-            ["pngpaste", str(dest)],
-            capture_output=True, timeout=3,
-        )
-        if r.returncode == 0 and dest.exists() and dest.stat().st_size > 0:
-            return True
+        with tempfile.TemporaryDirectory(prefix=".clipboard-", dir=dest.parent) as tmp:
+            png = Path(tmp) / "clipboard.png"
+            r = subprocess.run(
+                ["pngpaste", str(png)],
+                capture_output=True, timeout=3,
+            )
+            if r.returncode == 0 and png.exists():
+                with png.open("rb") as image:
+                    if image.read(8) != b"\x89PNG\r\n\x1a\n":
+                        return False
+                os.replace(png, dest)
+                return True
     except FileNotFoundError:
         pass  # pngpaste not installed
     except Exception as e:
@@ -90,27 +97,59 @@ def _macos_pngpaste(dest: Path) -> bool:
 
 
 def _macos_osascript(dest: Path) -> bool:
-    """Use osascript to extract PNG data from clipboard (always available)."""
-    if not _macos_has_image():
-        return False
-
-    # Extract as PNG
-    script = (
-        'try\n'
-        '  set imgData to the clipboard as «class PNGf»\n'
-        f'  set f to open for access POSIX file "{dest}" with write permission\n'
-        '  write imgData to f\n'
-        '  close access f\n'
-        'on error\n'
-        '  return "fail"\n'
-        'end try\n'
-    )
+    """Extract PNG or TIFF clipboard data, converting TIFF with macOS sips."""
+    # Pass paths as arguments, not AppleScript source: quotes and other characters
+    # in user-selected paths must not alter the script.
+    script = r"""
+on run argv
+    set outputPath to item 1 of argv
+    try
+        set imgData to the clipboard as «class PNGf»
+        set imageKind to "PNG"
+    on error
+        set imgData to the clipboard as «class TIFF»
+        set imageKind to "TIFF"
+    end try
+    set outputFile to open for access POSIX file outputPath with write permission
+    try
+        set eof outputFile to 0
+        write imgData to outputFile
+        close access outputFile
+    on error errorMessage number errorNumber
+        close access outputFile
+        error errorMessage number errorNumber
+    end try
+    return imageKind
+end run
+"""
     try:
-        r = subprocess.run(
-            ["osascript", "-e", script],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
-        )
-        if r.returncode == 0 and "fail" not in r.stdout and dest.exists() and dest.stat().st_size > 0:
+        # Stage beside the destination so replacement is atomic and failed
+        # conversions cannot damage an existing file.
+        with tempfile.TemporaryDirectory(prefix=".clipboard-", dir=dest.parent) as tmp:
+            raw = Path(tmp) / "clipboard-image"
+            result = subprocess.run(
+                ["osascript", "-e", script, str(raw)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
+            )
+            if result.returncode != 0:
+                return False
+            kind = result.stdout.strip()
+            if kind == "TIFF":
+                png = Path(tmp) / "clipboard.png"
+                converted = subprocess.run(
+                    ["sips", "-s", "format", "png", str(raw), "--out", str(png)],
+                    capture_output=True, timeout=10,
+                )
+                if converted.returncode != 0:
+                    return False
+            elif kind == "PNG":
+                png = raw
+            else:
+                return False
+            with png.open("rb") as image:
+                if image.read(8) != b"\x89PNG\r\n\x1a\n":
+                    return False
+            os.replace(png, dest)
             return True
     except Exception as e:
         logger.debug("osascript clipboard extract failed: %s", e)

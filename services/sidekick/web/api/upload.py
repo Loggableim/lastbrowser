@@ -84,8 +84,24 @@ def handle_upload(handler):
         upload_path = workspace / safe_name
         if upload_path.is_symlink():
             raise ValueError('Upload target cannot be a symlink')
-        dest = safe_resolve_ws(workspace, safe_name)
-        dest.write_bytes(file_bytes)
+        # Create exclusively so a repeated upload cannot overwrite existing
+        # workspace data (including if another upload races with this one).
+        base = Path(safe_name)
+        stem, suffix = base.stem, base.suffix
+        workspace_root = workspace.resolve()
+        for number in range(10_000):
+            addition = f"_{number}" if number else ""
+            candidate = f"{stem[:200 - len(suffix) - len(addition)]}{addition}{suffix}"
+            dest = workspace_root / candidate
+            try:
+                with dest.open('xb') as output:
+                    output.write(file_bytes)
+                safe_name = candidate
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise ValueError('Unable to allocate a unique upload filename')
         mime = mimetypes.guess_type(safe_name)[0] or 'application/octet-stream'
         return j(handler, {
             'filename': safe_name,

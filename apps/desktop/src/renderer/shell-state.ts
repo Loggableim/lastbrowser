@@ -62,6 +62,7 @@ export type ProjectSummary = {
 export type DesktopChatMessage = {
   role?: string;
   content?: string;
+  attachments?: string[];
   timestamp?: string | number;
   tool_calls?: unknown[];
   tool_call_id?: string;

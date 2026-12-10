@@ -82,6 +82,9 @@ export function startTerminal(
 
   if (options?.pythonExe) {
     env.LASTBROWSER_PYTHON_EXE = options.pythonExe;
+    if (process.platform !== 'win32') {
+      env.PATH = `${path.dirname(options.pythonExe)}${path.delimiter}${env.PATH || ''}`;
+    }
   }
   if (options?.sidekickDir) {
     env.LASTBROWSER_SIDEKICK_DIR = options.sidekickDir;

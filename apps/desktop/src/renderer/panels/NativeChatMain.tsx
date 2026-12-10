@@ -9,13 +9,14 @@
  *   • ControlCenter drawer
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, EyeOff, Plus, Settings } from 'lucide-react';
 import { brandAssets } from '../brand.js';
 import { canCallSidekickApi } from '../runtime-readiness.js';
 import { partitionChatMessages } from '../chat-display.js';
 import { useChatQueue, CompressButton, QueueIndicator } from '../NativeCompressQueue.js';
 import { ChatTranscript, ChatComposer } from './ChatComponents.js';
+import type { ChatImage } from '../chat-image-paste.js';
 import { ApprovalPollManager, ApprovalCard } from '../NativeApproval.js';
 import { ContextUsageIndicator } from '../NativeContextUsage.js';
 import { ControlCenter } from '../NativeControlCenter.js';
@@ -64,7 +65,7 @@ export type NativeChatMainProps = {
   onComposerMode: (mode: ComposerMode) => void;
   onComposerText: (text: string) => void;
   onCreateSession: () => void;
-  onSend: (message: string, reasoningEffort?: string) => void;
+  onSend: (message: string, reasoningEffort?: string, images?: ChatImage[]) => Promise<boolean>;
   onStop: () => void;
 };
 
@@ -105,6 +106,9 @@ export function NativeChatMain({
   );
   const profile = activeSession?.profile || 'default';
   const workspace = activeSession?.workspace || activeSpacePath || 'default';
+  const chatScope = JSON.stringify([profile, workspace, activeSessionId]);
+  const chatScopeRef = useRef(chatScope);
+  chatScopeRef.current = chatScope;
   const selectedModel = useChatStore((state) => state.selectedModel);
   const selectedModelProvider = useChatStore((state) => state.selectedModelProvider);
   const setSelectedModel = useChatStore((state) => state.setSelectedModel);
@@ -235,10 +239,11 @@ export function NativeChatMain({
   }, [reasoningPreferenceKey]);
 
   // Wrap onSend to synthesize @tabs context and enqueue when busy instead of losing the message
-  const handleSend = useCallback(async (text: string, queuedEffort?: string) => {
+  const handleSend = useCallback(async (text: string, queuedEffort?: string, images?: ChatImage[]): Promise<boolean> => {
+    const sendScope = chatScope;
     const requestedEffort = queuedEffort === undefined ? effectiveReasoningEffort : queuedEffort;
     const sendEffort = modelReasoningEfforts.includes(requestedEffort) ? requestedEffort : '';
-    if (text.trim().toLowerCase() === '/gquota') {
+    if (text.trim().toLowerCase() === '/gquota' && !images?.length) {
       onComposerText('');
       setStatusMessage('Checking quota for connected Antigravity accounts…');
       try {
@@ -263,7 +268,7 @@ export function NativeChatMain({
       } catch (error) {
         setStatusMessage(`Antigravity quota check failed: ${error instanceof Error ? error.message : String(error)}`);
       }
-      return;
+      return false;
     }
     let messageToSend = text;
     if (hasTabsMention(text)) {
@@ -280,13 +285,14 @@ export function NativeChatMain({
       }
     }
 
+    if (images?.length && chatScopeRef.current !== sendScope) return false;
     if (running) {
       enqueue({ text: messageToSend, model, profile, reasoningEffort: sendEffort });
       setStatusMessage(`Queued: "${text.slice(0, 40)}${text.length > 40 ? '…' : ''}"`);
-      return;
+      return false;
     }
-    onSend(messageToSend, sendEffort || undefined);
-  }, [running, enqueue, model, profile, onSend, onComposerText, effectiveReasoningEffort, modelReasoningEfforts]);
+    return onSend(messageToSend, sendEffort || undefined, images);
+  }, [running, enqueue, model, profile, onSend, onComposerText, effectiveReasoningEffort, modelReasoningEfforts, chatScope]);
 
   return (
     <section className="browser-main native-chat-main">
@@ -312,7 +318,7 @@ export function NativeChatMain({
           <QueueIndicator queue={queue} onDrain={() => {
             if (running) { setStatusMessage('Wait for current turn to finish first.'); return; }
               const msg = dequeue();
-              if (msg) handleSend(msg.text, msg.reasoningEffort);
+              if (msg) void handleSend(msg.text, msg.reasoningEffort);
           }} onClear={clearQueue} onRemoveAt={removeAt} busy={running} />
           <button
             type="button"
@@ -376,6 +382,7 @@ export function NativeChatMain({
         runState={runState}
         text={composerText}
         workspace={workspace}
+        sessionId={activeSessionId}
         onMode={onComposerMode}
         onModelChange={handleComposerModelChange}
         onReasoningEffort={handleReasoningEffortChange}

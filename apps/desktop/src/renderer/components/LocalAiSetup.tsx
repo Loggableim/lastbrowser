@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import type { LocalAiState } from '../../main/local-ai-contract.js';
+import React, { useEffect, useRef, useState } from 'react';
+import { resolveScopedLocalAiBackend, suggestLocalAiBackend, type LocalAiState } from '../../main/local-ai-contract.js';
 import { useDesktopI18n } from '../i18n.js';
 import './local-ai.css';
 
@@ -10,7 +10,8 @@ export function LocalAiSetup({ workspace, onActivated }: { workspace: string; on
   const [state, setState] = useState<LocalAiState | null>(null);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
-  const [backend, setBackend] = useState<'cpu' | 'vulkan'>('cpu');
+  const [backend, setBackend] = useState<'cpu' | 'vulkan' | 'metal'>('cpu');
+  const backendChosen = useRef(false);
   const [fallback, setFallback] = useState(false);
   const [primary, setPrimary] = useState(true);
   const [saved, setSaved] = useState(false);
@@ -21,7 +22,14 @@ export function LocalAiSetup({ workspace, onActivated }: { workspace: string; on
     return () => { active = false; clearInterval(timer); };
   }, [workspace]);
   useEffect(() => { setFallback(state?.scope?.allowFallback || false); setPrimary(state?.scope?.useAsDefault ?? true); }, [workspace, state?.scope?.modelId, state?.scope?.allowFallback, state?.scope?.useAsDefault]);
-  useEffect(() => { setSaved(false); }, [workspace]);
+  useEffect(() => { setSaved(false); backendChosen.current = false; setBackend('cpu'); }, [workspace]);
+  useEffect(() => {
+    if (backendChosen.current || !state) return;
+    const platform = window.lastbrowser?.platform || state.hardware?.platform || '';
+    setBackend(state.scope
+      ? resolveScopedLocalAiBackend(state.scope, state.scope.modelId || '', platform)
+      : suggestLocalAiBackend(state.hardware));
+  }, [workspace, state?.scope?.modelId, state?.scope?.backend, state?.hardware?.platform, state?.hardware?.arch]);
   const run = async (action: () => Promise<unknown>) => {
     setPending(true); setError(''); setSaved(false);
     try { await action(); setState(await window.lastbrowser.localAi.status(workspace)); }
@@ -38,12 +46,12 @@ export function LocalAiSetup({ workspace, onActivated }: { workspace: string; on
     {state?.hardware && <div className="local-ai-hardware">
       <p>{state.hardware.cpu} · {state.hardware.cores} {label('Kerne', 'cores')} · RAM {size(state.hardware.ramBytes)} ({size(state.hardware.availableRamBytes)} {label('frei', 'free')})</p>
       <p>{label('Festplatte frei', 'Free disk')}: {state.hardware.freeDiskBytes === null ? '?' : size(state.hardware.freeDiskBytes)}</p>
-      {state.hardware.gpus.map((gpu) => <p key={gpu.name}>{gpu.name} · VRAM {gpu.vramBytes === null ? label('nicht verlässlich ermittelt', 'not reliably detected') : size(gpu.vramBytes)}</p>)}
+      {state.hardware.gpus.map((gpu) => <p key={gpu.name}>{gpu.name} · {gpu.vramBytes === null && state.hardware?.platform === 'darwin' && state.hardware.arch === 'arm64' ? label('gemeinsamer Arbeitsspeicher', 'shared system memory') : `VRAM ${gpu.vramBytes === null ? label('nicht verlässlich ermittelt', 'not reliably detected') : size(gpu.vramBytes)}`}</p>)}
       {state.hardware.warnings.map((warning) => <p key={warning}>{warning}</p>)}
     </div>}
-    {!state?.runtimeAvailable && <p role="status">{label('Windows-x64-Runtime nicht verfügbar.', 'Windows x64 runtime unavailable.')}</p>}
+    {!state?.runtimeAvailable && <p role="status">{label('Lokale Runtime nicht verfügbar.', 'Local runtime unavailable.')}</p>}
     {state?.scope && <button type="button" disabled={busy} onClick={() => void run(() => window.lastbrowser.localAi.clearSpace(workspace))}>{label('Lokale KI in diesem Space deaktivieren', 'Disable local AI in this Space')}</button>}
-    <label>{label('Rechenmodus', 'Compute mode')} <select value={backend} disabled={busy} onChange={(e) => setBackend(e.target.value as 'cpu' | 'vulkan')}><option value="cpu">CPU</option><option value="vulkan">GPU (Vulkan, {label('Test erforderlich', 'test required')})</option></select></label>
+    <label>{label('Rechenmodus', 'Compute mode')} <select value={backend} disabled={busy} onChange={(e) => { backendChosen.current = true; setBackend(e.target.value as 'cpu' | 'vulkan' | 'metal'); }}><option value="cpu">CPU</option>{(window.lastbrowser.platform === 'darwin' || state?.hardware?.platform === 'darwin') && <option value="metal">GPU (Metal, {label('Test erforderlich', 'test required')})</option>}{(window.lastbrowser.platform === 'win32' || state?.hardware?.platform === 'win32') && <option value="vulkan">GPU (Vulkan, {label('Test erforderlich', 'test required')})</option>}</select></label>
     <div className="local-ai-models">{state?.catalog.map((model) => <article key={model.id}>
       <h3>{model.name}</h3><p>{size(model.bytes)} · RAM ≈ {size(model.estimatedRamBytes)} + {label('Browserreserve', 'browser reserve')} · {label('Kandidat, lokal testen', 'candidate, test locally')}</p>
       {state.recommendedModel === model.id && <p><strong>{label('Empfehlung nach Hardwareprüfung', 'Recommended after hardware scan')}</strong></p>}

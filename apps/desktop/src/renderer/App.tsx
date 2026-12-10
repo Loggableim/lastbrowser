@@ -1,3 +1,4 @@
+import type { ChatImage } from './chat-image-paste.js';
 import React, { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
@@ -57,6 +58,8 @@ import {
   X
 } from 'lucide-react';
 import { hideWebviewScrollbars } from './browser-view.js';
+import { navigationGuardFor, sameNavigationUrl } from './webview-navigation-guard.js';
+import { shouldSyncAddress } from './address-navigation-sync.js';
 import { canRenderBrowserForAccessAuth } from './access-auth.js';
 import { createOnceChatCompletionNotifier, isChatCompletionConfirmed } from './chat-completion.js';
 import { applyLiveChatDelta, applyLiveChatProgress, claimRestoredChatStream, finishLiveChatMessage, finishLiveChatMessageWithError, finishOrphanedChatTurn, isLocalChatTurnForSession, isMatchingLocalChatStreamSnapshot, preserveInFlightChatMessages, readLiveChatDelta, readNativeChatStreamError, readRestoredChatStream, readRestoredChatTurnState, restorePendingChatTurn } from './chat-live-stream.js';
@@ -1096,6 +1099,7 @@ function AppContent(): JSX.Element {
   const browserFrameRef = useRef<HTMLDivElement | null>(null);
   const webviewRef = useRef<Electron.WebviewTag | null>(null);
   const addressInputRef = useRef<HTMLInputElement | null>(null);
+  const addressTabRef = useRef(activeTab.id);
   const resizeStateRef = useRef<SidebarResizeState | null>(null);
   const contextSidebarWidthRef = useRef(contextSidebarWidth);
   const workspacePanelWidthRef = useRef(workspacePanelWidth);
@@ -1237,7 +1241,11 @@ function AppContent(): JSX.Element {
   }, [activeSessionId]);
 
   useEffect(() => {
-    setAddressValue(isAiBrowserHomeUrl(activeTab.url) ? '' : activeTab.url);
+    const focused = document.activeElement === addressInputRef.current;
+    if (shouldSyncAddress(focused, addressTabRef.current, activeTab.id)) {
+      setAddressValue(isAiBrowserHomeUrl(activeTab.url) ? '' : activeTab.url);
+    }
+    addressTabRef.current = activeTab.id;
   }, [activeTab.id, activeTab.url]);
 
   useEffect(() => {
@@ -1990,6 +1998,12 @@ function AppContent(): JSX.Element {
 
   function navigate(url: string): void {
     const normalized = normalizeNavigationInput(url, searchEngineId);
+    setAddressValue(isAiBrowserHomeUrl(normalized) ? '' : normalized);
+    addressInputRef.current?.blur();
+    const view = webviewRef.current;
+    if (view?.getAttribute('data-tab-id') === activeTab.id && !sameNavigationUrl(view.getAttribute('src') || '', normalized)) {
+      navigationGuardFor(view).request(normalized);
+    }
     setTabs((current) => updateTabUrl(current, activeTab.id, normalized));
     setBrowserMode(isAiBrowserHomeUrl(normalized) ? 'home' : 'web');
     setBrowserLoadError('');
@@ -2374,10 +2388,12 @@ function AppContent(): JSX.Element {
     }
   }
 
-  function updateUrl(tabId: string, url: string): void {
-    setTabs((current) => updateTabUrl(current, tabId, url));
+  function updateUrl(tabId: string, url: string, isCurrent?: () => boolean): void {
+    setTabs((current) => isCurrent && !isCurrent() ? current : updateTabUrl(current, tabId, url));
     if (activeTabIdRef.current === tabId) {
-      setAddressValue(isAiBrowserHomeUrl(url) ? '' : url);
+      if (document.activeElement !== addressInputRef.current) {
+        setAddressValue(isAiBrowserHomeUrl(url) ? '' : url);
+      }
       setBrowserLoadError('');
     }
     if (activePanel === 'browser' && activeTabIdRef.current === tabId) {
@@ -3004,7 +3020,8 @@ function AppContent(): JSX.Element {
     message: string,
     displayText = message,
     continuation?: { sessionId: string; profileId: string; spacePath: string },
-    reasoningEffort?: string
+    reasoningEffort?: string,
+    images?: ChatImage[]
   ): Promise<boolean> {
     const trimmed = message.trim();
     if (!trimmed) return false;
@@ -3031,6 +3048,10 @@ function AppContent(): JSX.Element {
       }
       return false;
     }
+    if (persistentGoalCommand && images?.length) {
+      setChatError('Remove screenshots before using a goal command.');
+      return false;
+    }
     if (persistentGoalCommand) {
       await runPersistentGoalCommand(persistentGoalCommand.args, displayText);
       return false;
@@ -3038,7 +3059,7 @@ function AppContent(): JSX.Element {
 
     // Fast-path: Check for natural language browser management commands (Phase 10.4)
     const browserCommand = parseNaturalLanguageBrowserCommand(trimmed);
-    if (browserCommand) {
+    if (browserCommand && !images?.length) {
       const visibleUserMessage: DesktopChatMessage = { role: 'user', content: displayText };
       setChatMessages((current) => [...current, visibleUserMessage]);
       setMessages((current) => [...current, { id: crypto.randomUUID(), role: 'user', content: displayText }]);
@@ -3052,7 +3073,10 @@ function AppContent(): JSX.Element {
       return true;
     }
 
-    const visibleUserMessage: DesktopChatMessage = { role: 'user', content: displayText };
+    const visibleUserMessage: DesktopChatMessage = {
+      role: 'user', content: displayText,
+      ...(images?.length ? { attachments: images.map((image) => image.name) } : {})
+    };
     setLastChatTurnUsage(null);
     setChatMessages((current) => [
       ...current,
@@ -3127,6 +3151,7 @@ function AppContent(): JSX.Element {
         useSpaceDefault: !useChatStore.getState().selectedModel,
         sessionId: turnContext.sessionId || null,
         message: trimmed,
+        ...(images?.length ? { images } : {}),
         // Resolve the model explicitly. The setup state is often empty (the
         // wizard may have been skipped), and sending nothing made the backend
         // pick a stale catalog entry — observed as
@@ -3920,6 +3945,18 @@ function AppContent(): JSX.Element {
             )}
           </ModernTitlebar>
 
+          {activePanel === 'browser' && (
+            <BookmarkBar
+              activeBookmarkable={activeBookmarkable}
+              activeBookmarked={activeBookmarked}
+              bookmarks={bookmarks}
+              onNavigate={navigate}
+              onRemove={removeBookmarkItem}
+              onToggleActive={toggleActiveBookmark}
+              onImport={importBookmarkItems}
+            />
+          )}
+
           {sidebarMode === 'hidden' && (
             <>
               <div
@@ -4222,7 +4259,7 @@ function AppContent(): JSX.Element {
                   onRemoveSpace={(space) => void removeSpaceNative(space)}
                   onRenameSpace={(space) => void renameSpaceNative(space)}
                   onSelectSpace={handleSpaceSelect}
-                  onSendChat={(message, effort) => void startNativeChat(message, message, undefined, effort)}
+                  onSendChat={(message, effort, images) => startNativeChat(message, message, undefined, effort, images)}
                   onSendQuickChat={(message) => void startQuickChat(message)}
                   onStopChat={() => void stopNativeChat()}
                   onClearBrowserError={() => setBrowserLoadError('')}
@@ -4552,7 +4589,7 @@ function AppContent(): JSX.Element {
               onRemoveSpace={(space) => void removeSpaceNative(space)}
               onRenameSpace={(space) => void renameSpaceNative(space)}
               onSelectSpace={handleSpaceSelect}
-              onSendChat={(message, effort) => void startNativeChat(message, message, undefined, effort)}
+              onSendChat={(message, effort, images) => startNativeChat(message, message, undefined, effort, images)}
               onSendQuickChat={(message) => void startQuickChat(message)}
               onStopChat={() => void stopNativeChat()}
               onClearBrowserError={() => setBrowserLoadError('')}
@@ -4768,7 +4805,7 @@ function BrowserMain({
   onNavigate: (url: string) => void;
   onInstalledSidebarApp: (panel: LastbrowserPanelId) => void;
   onUninstalledSidebarApp: (panel: LastbrowserPanelId) => void;
-  onWebviewNavigate: (tabId: string, url: string) => void;
+  onWebviewNavigate: (tabId: string, url: string, isCurrent?: () => boolean) => void;
   onWebviewTitle: (tabId: string, title: string) => void;
   onWebviewFavicon?: (tabId: string, favicon: string) => void;
   onWebviewLoading?: (tabId: string, isLoading: boolean) => void;
@@ -4777,7 +4814,7 @@ function BrowserMain({
   onRemoveSpace: (space: SpaceSummary) => void;
   onRenameSpace: (space: SpaceSummary) => void;
   onSelectSpace: (path: string) => void;
-  onSendChat: (message: string, reasoningEffort?: string) => void;
+  onSendChat: (message: string, reasoningEffort?: string, images?: ChatImage[]) => Promise<boolean>;
   onSendQuickChat: (message: string) => void;
   onStopChat: () => void;
   onClearBrowserError: () => void;
@@ -5091,8 +5128,23 @@ function BrowserMain({
     let attempts = 0;
 
     const onNavigate = (event: Event) => {
-      const url = (event as unknown as { url?: string }).url;
-      if (typeof url === 'string' && url) onWebviewNavigate(activeTab.id, url);
+      const details = event as Event & { url?: string; isMainFrame?: boolean };
+      if (details.isMainFrame === false) return;
+      const url = details.url;
+      if (typeof url !== 'string' || !url || !attached) return;
+      const guard = navigationGuardFor(attached);
+      if (guard.commit(url)) {
+        const revision = guard.revision();
+        onWebviewNavigate(activeTab.id, url, () => guard.isCurrent(revision));
+      }
+    };
+    const onNavigationStart = (event: Event) => {
+      const details = event as Electron.DidStartNavigationEvent;
+      if (attached && details.url) navigationGuardFor(attached).start(details.url, details.isMainFrame);
+    };
+    const onRedirect = (event: Event) => {
+      const details = event as Electron.DidRedirectNavigationEvent;
+      if (attached && details.url) navigationGuardFor(attached).redirect(details.url, details.isMainFrame);
     };
     const onTitle = (event: Event) => {
       const title = (event as unknown as { title?: string }).title;
@@ -5110,7 +5162,9 @@ function BrowserMain({
     const onStopLoading = () => {
       onWebviewLoading?.(activeTab.id, false);
     };
-    const onFailLoad = () => {
+    const onFailLoad = (event: Event) => {
+      const details = event as Electron.DidFailLoadEvent;
+      if (attached && details.validatedURL) navigationGuardFor(attached).fail(details.validatedURL, details.isMainFrame);
       onWebviewLoading?.(activeTab.id, false);
     };
     const onCrash = () => {
@@ -5125,6 +5179,8 @@ function BrowserMain({
         return;
       }
       attached = view;
+      view.addEventListener('did-start-navigation', onNavigationStart);
+      view.addEventListener('did-redirect-navigation', onRedirect);
       view.addEventListener('did-navigate', onNavigate);
       view.addEventListener('did-navigate-in-page', onNavigate);
       view.addEventListener('page-title-updated', onTitle);
@@ -5140,6 +5196,8 @@ function BrowserMain({
       cancelled = true;
       if (attached) {
         try {
+          attached.removeEventListener('did-start-navigation', onNavigationStart);
+          attached.removeEventListener('did-redirect-navigation', onRedirect);
           attached.removeEventListener('did-navigate', onNavigate);
           attached.removeEventListener('did-navigate-in-page', onNavigate);
           attached.removeEventListener('page-title-updated', onTitle);
@@ -5165,8 +5223,27 @@ function BrowserMain({
       const view = allWebviewRefs.current[tabId];
       if (!view) continue;
       const onNavigate = (event: Event) => {
-        const url = (event as Event & { url?: string }).url;
-        if (url) onWebviewNavigate(tabId, url);
+        const details = event as Event & { url?: string; isMainFrame?: boolean };
+        if (details.isMainFrame === false) return;
+        const url = details.url;
+        const guard = navigationGuardFor(view);
+        if (url && guard.commit(url)) {
+          const revision = guard.revision();
+          onWebviewNavigate(tabId, url, () => guard.isCurrent(revision));
+        }
+      };
+      const onNavigationStart = (event: Event) => {
+        const details = event as Electron.DidStartNavigationEvent;
+        if (details.url) navigationGuardFor(view).start(details.url, details.isMainFrame);
+      };
+      const onRedirect = (event: Event) => {
+        const details = event as Electron.DidRedirectNavigationEvent;
+        if (details.url) navigationGuardFor(view).redirect(details.url, details.isMainFrame);
+      };
+      const onFail = (event: Event) => {
+        const details = event as Electron.DidFailLoadEvent;
+        if (details.validatedURL) navigationGuardFor(view).fail(details.validatedURL, details.isMainFrame);
+        onWebviewLoading?.(tabId, false);
       };
       const onTitle = (event: Event) => {
         const title = (event as Event & { title?: string }).title;
@@ -5178,21 +5255,25 @@ function BrowserMain({
       };
       const onStart = () => onWebviewLoading?.(tabId, true);
       const onStop = () => onWebviewLoading?.(tabId, false);
+      view.addEventListener('did-start-navigation', onNavigationStart);
+      view.addEventListener('did-redirect-navigation', onRedirect);
       view.addEventListener('did-navigate', onNavigate);
       view.addEventListener('did-navigate-in-page', onNavigate);
       view.addEventListener('page-title-updated', onTitle);
       view.addEventListener('page-favicon-updated', onFavicon);
       view.addEventListener('did-start-loading', onStart);
       view.addEventListener('did-stop-loading', onStop);
-      view.addEventListener('did-fail-load', onStop);
+      view.addEventListener('did-fail-load', onFail);
       cleanups.push(() => {
+        view.removeEventListener('did-start-navigation', onNavigationStart);
+        view.removeEventListener('did-redirect-navigation', onRedirect);
         view.removeEventListener('did-navigate', onNavigate);
         view.removeEventListener('did-navigate-in-page', onNavigate);
         view.removeEventListener('page-title-updated', onTitle);
         view.removeEventListener('page-favicon-updated', onFavicon);
         view.removeEventListener('did-start-loading', onStart);
         view.removeEventListener('did-stop-loading', onStop);
-        view.removeEventListener('did-fail-load', onStop);
+        view.removeEventListener('did-fail-load', onFail);
       });
     }
     return () => cleanups.forEach((cleanup) => cleanup());

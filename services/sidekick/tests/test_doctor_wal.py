@@ -130,3 +130,24 @@ def test_checkpoint_wal_truncate_shrinks_sqlite_wal(tmp_path):
         assert new_size < old_size
     finally:
         conn.close()
+
+
+def test_fresh_desktop_profile_does_not_require_a_legacy_env_file(monkeypatch):
+    monkeypatch.setenv('LASTBROWSER_HOME', '/tmp/lastbrowser-doctor-test')
+    assert _provider_env_file_is_optional('')
+    assert not _provider_env_file_is_optional('deepseek')
+
+
+def test_desktop_command_entrypoint_uses_bundled_python_directory(tmp_path, monkeypatch):
+    from cli.doctor import _desktop_command_entrypoint
+
+    monkeypatch.setenv('LASTBROWSER_HOME', str(tmp_path / 'state'))
+    monkeypatch.setenv('LASTBROWSER_WEBUI_PYTHON', str(tmp_path / 'bin' / 'python3'))
+    assert _desktop_command_entrypoint() is None
+    (tmp_path / 'bin').mkdir()
+    launcher = tmp_path / 'bin' / 'sidekick'
+    launcher.write_text('#!/bin/sh\n')
+    launcher.chmod(0o755)
+    assert _desktop_command_entrypoint() == launcher
+    monkeypatch.delenv('LASTBROWSER_HOME')
+    assert _desktop_command_entrypoint() is None

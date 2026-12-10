@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const originalPlatform = process.platform;
+afterAll(() => Object.defineProperty(process, 'platform', { value: originalPlatform }));
 
 const { handlers, updater, confirmRestart } = vi.hoisted(() => {
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
@@ -27,6 +30,7 @@ import { registerUpdateIpc, startAutoUpdateChecks } from '../src/main/updates.js
 
 describe('native update preference IPC', () => {
   beforeEach(() => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
     vi.useFakeTimers();
     handlers.clear();
     updater.checkForUpdates.mockClear();
@@ -90,4 +94,10 @@ describe('native update preference IPC', () => {
     expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });
+});
+
+it('disables the Windows update feed for the macOS beta', async () => {
+  const { updateUnsupportedReason } = await import('../src/main/updates.js');
+  expect(updateUnsupportedReason('darwin', false, false)).toMatch(/macOS/);
+  expect(updateUnsupportedReason('win32', false, false)).toBeUndefined();
 });

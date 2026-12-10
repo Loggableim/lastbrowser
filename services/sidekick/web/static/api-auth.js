@@ -1,4 +1,19 @@
 (function () {
+  // The launcher gives a passwordless dashboard its credential in the URL
+  // fragment, which is not sent in HTTP requests. Remove it from the address
+  // bar immediately and retain it only in this tab's session storage.
+  try {
+    var fragment = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
+    var bootstrap = fragment.get('sidekick_token');
+    if (bootstrap && /^[A-Za-z0-9_-]{32,128}$/.test(bootstrap)) {
+      window.__SIDEKICK_SESSION_TOKEN__ = bootstrap;
+      try { sessionStorage.setItem('sidekick-dashboard-token', bootstrap); } catch (_) {}
+      history.replaceState(null, '', location.pathname + location.search);
+    } else if (!window.__SIDEKICK_SESSION_TOKEN__) {
+      try { window.__SIDEKICK_SESSION_TOKEN__ = sessionStorage.getItem('sidekick-dashboard-token') || ''; } catch (_) {}
+    }
+  } catch (_) {}
+
   // localStorage is best-effort state.  Zen/Firefox can throw synchronously
   // when an old profile has exhausted its quota; one preference must never
   // take down navigation or the chat event loop.  Keep the guard here so

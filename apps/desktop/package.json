@@ -11,8 +11,9 @@
     "start": "electron dist/main/main.js",
     "start:dev": "node electron-dev.mjs",
     "prepare:python": "node scripts/prepare-python-runtime.mjs",
+    "prepare:mac:python": "node scripts/prepare-macos-python.mjs",
     "build": "npm run build:main && npm run build:renderer",
-    "build:main": "node scripts/prepare-local-ai.mjs && tsc -p tsconfig.main.json && node scripts/build-preload.mjs",
+    "build:main": "node scripts/prepare-mac-pty.mjs && node scripts/prepare-local-ai.mjs && tsc -p tsconfig.main.json && node scripts/build-preload.mjs",
     "build:renderer": "npm run typecheck:renderer && vite build",
     "typecheck:renderer": "tsc --noEmit -p tsconfig.renderer.json",
     "test": "vitest",
@@ -21,6 +22,7 @@
     "sync:sidekick": "node -e \"console.log('[sync:sidekick] Sidekick is integrated directly in-tree.')\"",
     "catalog:generate": "node scripts/generate-api-catalog.mjs",
     "package:win": "npm run prepare:python && npm run build && electron-builder --win nsis portable",
+    "package:mac:beta": "npm run prepare:mac:python && node scripts/check-macos-runtime.mjs && npm run build && electron-builder --mac dir --arm64 --config.mac.identity=null --publish never",
     "package:win:publish": "npm run prepare:python && npm run build && electron-builder --win nsis portable --publish never"
   },
   "dependencies": {
@@ -72,7 +74,7 @@
       {
         "from": "vendor/local-ai",
         "to": "local-ai",
-        "filter": ["cpu/llama-server.exe", "cpu/*.dll", "cpu/LICENSE*", "vulkan/llama-server.exe", "vulkan/*.dll", "vulkan/LICENSE*", "models.json", "runtime-lock.json", "LICENSE*"]
+        "filter": ["cpu/llama-server.exe", "cpu/*.dll", "cpu/LICENSE*", "vulkan/llama-server.exe", "vulkan/*.dll", "vulkan/LICENSE*", "mac-arm64/llama-server", "mac-arm64/*.dylib", "mac-arm64/*.metal", "mac-arm64/LICENSE*", "models.json", "runtime-lock.json", "LICENSE*"]
       },
       {
         "from": "../../services",
@@ -135,6 +137,13 @@
         "name": "XHTML Document"
       }
     ],
+    "mac": {
+      "icon": "build/icon.icns",
+      "extendInfo": {
+        "NSCameraUsageDescription": "Lastbrowser uses your camera when you allow access for a website.",
+        "NSMicrophoneUsageDescription": "Lastbrowser uses your microphone when you allow access for a website."
+      }
+    },
     "win": {
       "target": [
         "nsis",

@@ -73,7 +73,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
-      )
+      ).then(() => caches.open(CACHE_NAME)).then((cache) => cache.delete('./'))
     )
   );
   self.clients.claim();
@@ -124,7 +124,10 @@ self.addEventListener('fetch', (event) => {
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(event.request).then((response) => {
-        if (
+        const noStore = /(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('Cache-Control') || '');
+        if (noStore || response.redirected) {
+          caches.open(CACHE_NAME).then((cache) => cache.delete('./'));
+        } else if (
           event.request.method === 'GET' &&
           response.status === 200 &&
           !response.redirected

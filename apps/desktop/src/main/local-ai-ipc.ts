@@ -13,7 +13,7 @@ export function registerLocalAi(manager: LocalAiManager): void {
   handle('download', (id) => manager.download(String(id)));
   handle('cancel', () => manager.cancel());
   handle('start', (id, backend) => {
-    if (backend !== 'cpu' && backend !== 'vulkan') throw new Error('Invalid backend.');
+    if (backend !== 'cpu' && !(process.platform === 'win32' && backend === 'vulkan') && !(process.platform === 'darwin' && backend === 'metal')) throw new Error('Invalid backend.');
     return manager.start(String(id), backend);
   });
   handle('stop', () => manager.stop());

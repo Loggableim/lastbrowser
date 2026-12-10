@@ -417,7 +417,7 @@ export class ExtensionManager {
     return this.records.get(id);
   }
 
-  public async attachToSession(session: Session, isIncognito = false): Promise<void> {
+  public async attachToSession(session: Session, isIncognito = isInMemorySession(session)): Promise<void> {
     for (const record of this.records.values()) {
       if (!record.enabled) continue;
       if (isIncognito && !record.allowInIncognito) continue;
@@ -687,8 +687,10 @@ export class ExtensionManager {
 
 function isInMemorySession(session: Session): boolean {
   try {
-    return (session as Session & { isInMemory?: () => boolean }).isInMemory?.() === true;
+    const legacy = (session as Session & { isInMemory?: () => boolean }).isInMemory;
+    if (typeof legacy === 'function') return legacy.call(session) === true;
+    return session.storagePath === null;
   } catch {
-    return false;
+    return true;
   }
 }

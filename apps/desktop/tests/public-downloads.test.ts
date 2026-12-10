@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
 
 describe('public release download references', () => {
-  it('points every localized download page to the signed v0.1.43 assets and digests', () => {
+  it('points every localized download page to the signed v0.1.56 assets and digests', () => {
     const expected = [
       'download/index.html',
       'en/download/index.html',
@@ -18,11 +18,11 @@ describe('public release download references', () => {
 
     for (const relativePath of expected) {
       const source = readFileSync(path.join(repoRoot, 'lastbrowser.com', relativePath), 'utf8');
-      expect(source).toContain('"softwareVersion": "0.1.43 Beta"');
-      expect(source).toContain('/releases/download/v0.1.43/Lastbrowser-0.1.43-x64-setup.exe');
-      expect(source).toContain('/releases/download/v0.1.43/Lastbrowser-0.1.43-x64-portable.exe');
-      expect(source).toContain('FF5A8C6C9986BC34D8D781686644974F41624FDE1D24C4C0A8D1F5C872F1DE62');
-      expect(source).toContain('DD94C2BFB654F840CE2EFA1FDF166399463892401BB3DF07D5B538A4139AFD56');
+      expect(source).toContain('"softwareVersion": "0.1.56 Beta"');
+      expect(source).toContain('/releases/download/v0.1.56/Lastbrowser-0.1.56-x64-setup.exe');
+      expect(source).toContain('/releases/download/v0.1.56/Lastbrowser-0.1.56-x64-portable.exe');
+      expect(source).toContain('BA114390205DC4588EEC5029BE32ABF340A9439DCA8A8B36525C8D827433775F');
+      expect(source).toContain('FF4692FFA738CAE731FD182F00C06CD063488CDCD98BB7D4AF17CB3DDB2D04B3');
       expect(source).not.toContain('/releases/download/v0.1.34/');
       expect(source).not.toMatch(/EV Code-Signed|EV Code Signing Certificate|EV-Code-Signed/i);
     }
@@ -30,9 +30,9 @@ describe('public release download references', () => {
 
   it('proxies only the published tag for both binaries and the real updater metadata', () => {
     const source = readFileSync(path.join(repoRoot, 'lastbrowser.com/functions/downloads/[file].js'), 'utf8');
-      expect(source).toContain("const RELEASE_TAG = 'v0.1.43';");
-      expect(source).toContain('/${RELEASE_TAG}/Lastbrowser-0.1.43-x64-setup.exe');
-      expect(source).toContain('/${RELEASE_TAG}/Lastbrowser-0.1.43-x64-portable.exe');
+      expect(source).toContain("const RELEASE_TAG = 'v0.1.56';");
+      expect(source).toContain('/${RELEASE_TAG}/Lastbrowser-0.1.56-x64-setup.exe');
+      expect(source).toContain('/${RELEASE_TAG}/Lastbrowser-0.1.56-x64-portable.exe');
     expect(source).toContain('/${RELEASE_TAG}/latest.yml');
     expect(source).not.toContain('v0.1.34');
   });

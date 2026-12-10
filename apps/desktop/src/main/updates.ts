@@ -11,6 +11,13 @@ let autoCheckTimer: ReturnType<typeof setTimeout> | null = null;
 const AUTO_CHECK_INTERVAL = 4 * 60 * 60 * 1000;
 let installRequestPending = false;
 
+export function updateUnsupportedReason(platform: NodeJS.Platform, windowsStore: boolean, portable: boolean): string | undefined {
+  if (platform === 'darwin') return 'Automatic updates are not available for the macOS beta.';
+  if (windowsStore) return 'This installation is updated by Microsoft Store.';
+  if (portable) return 'Portable installations must be replaced with the latest portable download.';
+  return undefined;
+}
+
 /**
  * Electron 37's native `net.request()` with custom in-memory partitions (like
  * electron-updater's session) can crash Chromium's network service with
@@ -43,11 +50,7 @@ export function registerUpdateIpc(
     currentVersion: app.getVersion(),
     forceDevUpdates: process.env.LASTBROWSER_FORCE_DEV_UPDATES === '1',
     allowPrerelease: process.env.LASTBROWSER_ALLOW_PRERELEASE_UPDATES === '1',
-    unsupportedReason: process.windowsStore
-      ? 'This installation is updated by Microsoft Store.'
-      : process.env.PORTABLE_EXECUTABLE_FILE
-        ? 'Portable installations must be replaced with the latest portable download.'
-        : undefined,
+    unsupportedReason: updateUnsupportedReason(process.platform, !!process.windowsStore, !!process.env.PORTABLE_EXECUTABLE_FILE),
     onStatusChange: (status) => broadcastUpdateStatus(getMainWindow(), status)
   });
 

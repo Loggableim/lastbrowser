@@ -68,6 +68,13 @@ describe('terminal-process', () => {
     expect(options.env.LASTBROWSER_SIDEKICK_DIR).toBe('C:\\sidekick');
   });
 
+  it('includes the bundled Python directory in the POSIX shell path', () => {
+    if (process.platform === 'win32') return;
+    startTerminal('/tmp', vi.fn(), { pythonExe: '/Applications/Lastbrowser.app/Contents/Resources/runtime/python/bin/python3' });
+    const options = vi.mocked(nodePty.spawn).mock.calls[0][2];
+    expect(options.env.PATH?.split(':')[0]).toBe('/Applications/Lastbrowser.app/Contents/Resources/runtime/python/bin');
+  });
+
   it('starts an interactive Sidekick TUI terminal when mode is tui', () => {
     const onData = vi.fn();
     const result = startTerminal('C:\\workspace', onData, {

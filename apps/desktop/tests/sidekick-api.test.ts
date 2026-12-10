@@ -41,6 +41,7 @@ import {
   getActiveDispatches,
   getAgentWorkspaces,
   getAppstoreSdk,
+  setWebuiSessionToken,
   getChatStreamStatus,
   getCurrentAgent,
   getDesktopSession,
@@ -741,6 +742,30 @@ describe('sidekick api client', () => {
     expect(calls[2].url).toBe('http://127.0.0.1:8787/api/chat/cancel?stream_id=stream-1');
   });
 
+  it('uploads pasted screenshots before starting the chat turn', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchImpl = async (url: string | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      const payload = calls.length === 1
+        ? { filename: 'screenshot.png', path: '/work/screenshot.png', mime: 'image/png', size: 3, is_image: true }
+        : { stream_id: 'stream-1', session_id: 's2' };
+      return new Response(JSON.stringify(payload), { status: 200 });
+    };
+    await startSidekickChat('http://127.0.0.1:8787', {
+      sessionId: 's2', message: 'What is this?', workspace: '/work', profile: 'work',
+      images: [{ name: 'screenshot.png', bytes: new Uint8Array([1, 2, 3]) }]
+    }, fetchImpl);
+    expect(calls.map(call => new URL(call.url).pathname)).toEqual(['/api/upload', '/api/chat/start']);
+    const form = calls[0].init?.body as FormData;
+    expect(form.get('session_id')).toBe('s2');
+    expect(await (form.get('file') as File).arrayBuffer()).toEqual(new Uint8Array([1, 2, 3]).buffer);
+    expect(new Headers(calls[0].init?.headers).get('content-type')).toBeNull();
+    expect(new Headers(calls[0].init?.headers).get('cookie')).toContain('sidekick_profile=work');
+    expect(JSON.parse(String(calls[1].init?.body)).attachments).toEqual([
+      { filename: 'screenshot.png', path: '/work/screenshot.png', mime: 'image/png', size: 3, is_image: true }
+    ]);
+  });
+
   it('creates a first native chat session in the requested profile and workspace', async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     const fetchImpl = async (url: string | URL, init?: RequestInit) => {
@@ -1234,6 +1259,28 @@ describe('sidekick api client', () => {
 });
 
 describe('desktop access password bridge', () => {
+  it('uses the login cookie when refreshing the session token after login', async () => {
+    clearAccessAuthCookie();
+    setWebuiSessionToken(null);
+    const fetchImpl = async (url: string | URL, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      if (path === '/api/auth/login') {
+        return new Response('{"ok":true}', { status: 200, headers: { 'set-cookie': 'sidekick_session=session-token; HttpOnly; Path=/' } });
+      }
+      if (path === '/') {
+        if (new Headers(init?.headers).get('cookie') !== 'sidekick_session=session-token') {
+          return new Response('login required', { status: 401 });
+        }
+        return new Response('window.__SIDEKICK_SESSION_TOKEN__ = "fresh-token";', { status: 200 });
+      }
+      return new Response('{}', { status: new Headers(init?.headers).get('X-Sidekick-Session-Token') === 'fresh-token' ? 200 : 401 });
+    };
+
+    await loginAccessPassword('http://127.0.0.1:8787', 'test-password', fetchImpl);
+    await expect(requestWebui('http://127.0.0.1:8787', { path: '/api/config/raw' }, fetchImpl)).resolves.toEqual({});
+    clearAccessAuthCookie();
+  });
+
   it('keeps the HttpOnly login cookie in the main process for authenticated API calls', async () => {
     clearAccessAuthCookie();
     const calls: Array<{ url: string; init?: RequestInit }> = [];

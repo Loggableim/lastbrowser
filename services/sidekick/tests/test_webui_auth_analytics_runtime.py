@@ -123,3 +123,84 @@ const healthy = {ok: true, json: async () => ({totals: {total_output: 2500, tota
   assert.match(counter.innerHTML, /2.5K/);
 })().catch(error => {console.error(error); process.exitCode = 1;});
 """)
+
+
+def test_passwordless_browser_bootstraps_from_fragment_and_cleans_url():
+    run_node(r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync('web/static/api-auth.js', 'utf8');
+const saved = new Map();
+const historyPaths = [];
+function makePage(fragment) {
+  const context = {
+    URL, URLSearchParams, Headers, Request,
+    document: {baseURI: 'http://127.0.0.1:8765/'},
+    location: {origin: 'http://127.0.0.1:8765', href: 'http://127.0.0.1:8765/' + fragment, hash: fragment, pathname: '/', search: ''},
+    history: {replaceState: (_state, _title, path) => historyPaths.push(path)},
+    localStorage: {getItem: () => ''},
+    sessionStorage: {getItem: key => saved.get(key) || null, setItem: (key, value) => saved.set(key, value)},
+    fetch: async () => {},
+  };
+  context.window = context;
+  vm.createContext(context);
+  vm.runInContext(source, context);
+  return context;
+}
+const token = 'abcdefghijklmnop'.repeat(3);
+const first = makePage('#sidekick_token=' + token);
+assert.equal(first._dashboardSessionToken(), token);
+assert.deepEqual(historyPaths, ['/']);
+assert.equal(makePage('')._dashboardSessionToken(), token);
+""")
+
+
+def test_service_worker_never_caches_no_store_dashboard_html():
+    run_node(r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+(async () => {
+  const handlers = {};
+  let puts = 0;
+  const response = new Response('private page', {status: 200, headers: {'cache-control': 'private, no-store'}});
+  const context = {
+    URL, Response, console,
+    self: {location: {origin: 'http://127.0.0.1:8765'}, addEventListener: (name, fn) => {handlers[name] = fn;}},
+    caches: {open: async () => ({put: async () => {puts++;}, delete: async () => true}), match: async () => undefined},
+    fetch: async () => response,
+  };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync('web/static/sw.js', 'utf8'), context);
+  let result;
+  handlers.fetch({request: {url: 'http://127.0.0.1:8765/', mode: 'navigate', method: 'GET'}, respondWith: promise => {result = promise;}});
+  assert.equal((await result).status, 200);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(puts, 0);
+})().catch(error => {console.error(error); process.exitCode = 1;});
+""")
+
+
+def test_login_form_displays_structured_invalid_password_message():
+    run_node(r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+(async () => {
+  const handlers = {};
+  const err = {textContent: '', style: {}};
+  const form = {getAttribute: () => '', addEventListener: (name, fn) => handlers[name] = fn, querySelector: () => null};
+  const input = {value: 'incorrect', addEventListener: () => {}};
+  const context = {
+    URL, document: {addEventListener: (_name, fn) => fn(), getElementById: id => ({'login-form': form, pw: input, err})[id]},
+    window: {location: {href: 'http://localhost/login'}, addEventListener: () => {}},
+    fetch: async url => url === 'health' ? {ok: true} : {ok: false, json: async () => ({error: {message: 'Invalid password'}})},
+    setInterval: () => 1, clearInterval: () => {},
+  };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync('web/static/login.js', 'utf8'), context);
+  await handlers.submit({preventDefault: () => {}});
+  assert.equal(err.textContent, 'Invalid password');
+})().catch(error => {console.error(error); process.exitCode = 1;});
+""")

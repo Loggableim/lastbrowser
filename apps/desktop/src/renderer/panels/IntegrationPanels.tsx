@@ -515,7 +515,7 @@ export function NativeGatewayMain({
             sidekick gateway setup
           </code>
           <span style={{ fontSize: '12px', color: 'var(--muted, #888)' }}>
-            oder im PowerShell-Terminal eingeben
+            oder im integrierten Terminal eingeben
           </span>
         </div>
       </div>

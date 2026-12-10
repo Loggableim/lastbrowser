@@ -88,9 +88,9 @@ describe('DRM Widevine module', () => {
       const result = findSystemWidevine(
         mockFs,
         {
-          'ProgramFiles(x86)': 'C:\\Program Files (x86)',
-          ProgramFiles: 'C:\\Program Files',
-          LOCALAPPDATA: 'C:\\Users\\Test\\AppData\\Local',
+          'ProgramFiles(x86)': 'C:/Program Files (x86)',
+          ProgramFiles: 'C:/Program Files',
+          LOCALAPPDATA: 'C:/Users/Test/AppData/Local',
           TEST_PLATFORM: 'win32'
         },
         'win32',
@@ -137,9 +137,9 @@ describe('DRM Widevine module', () => {
       const result = findSystemWidevine(
         mockFs,
         {
-          'ProgramFiles(x86)': 'C:\\Program Files (x86)',
-          ProgramFiles: 'C:\\Program Files',
-          LOCALAPPDATA: 'C:\\Users\\Test\\AppData\\Local',
+          'ProgramFiles(x86)': 'C:/Program Files (x86)',
+          ProgramFiles: 'C:/Program Files',
+          LOCALAPPDATA: 'C:/Users/Test/AppData/Local',
           TEST_PLATFORM: 'win32'
         },
         'win32',
@@ -195,8 +195,8 @@ describe('DRM Widevine module', () => {
       const result = findSystemWidevine(
         mockFs,
         {
-          'ProgramFiles(x86)': 'C:\\Program Files (x86)',
-          ProgramFiles: 'C:\\Program Files',
+          'ProgramFiles(x86)': 'C:/Program Files (x86)',
+          ProgramFiles: 'C:/Program Files',
           TEST_PLATFORM: 'win32'
         },
         'win32',
@@ -231,7 +231,7 @@ describe('DRM Widevine module', () => {
 
       const result = findSystemWidevine(
         mockFs,
-        { 'ProgramFiles(x86)': 'C:\\Program Files (x86)', TEST_PLATFORM: 'win32' },
+        { 'ProgramFiles(x86)': 'C:/Program Files (x86)', TEST_PLATFORM: 'win32' },
         'win32',
         'x64'
       );

@@ -65,7 +65,8 @@ function inspectWidevineDirectory(
   widevineDir: string,
   source: 'edge' | 'chrome' | 'component',
   fileSystem: DrmFs,
-  arch: string
+  arch: string,
+  platform: string
 ): WidevineCdmInfo | null {
   const manifestPath = path.join(widevineDir, 'manifest.json');
   if (!fileSystem.existsSync(manifestPath)) {
@@ -88,9 +89,9 @@ function inspectWidevineDirectory(
   }
 
   const platformSubdir = getWidevinePlatformSubdir(arch);
-  const binaryFileName = process.platform === 'win32' || process.env.TEST_PLATFORM === 'win32'
+  const binaryFileName = platform === 'win32'
     ? 'widevinecdm.dll'
-    : process.platform === 'darwin'
+    : platform === 'darwin'
       ? 'libwidevinecdm.dylib'
       : 'libwidevinecdm.so';
 
@@ -176,7 +177,7 @@ export function findSystemWidevine(
           : path.join(fullDir, 'WidevineCdm');
 
         if (fileSystem.existsSync(widevineTarget)) {
-          const info = inspectWidevineDirectory(widevineTarget, candidate.source, fileSystem, targetArch);
+          const info = inspectWidevineDirectory(widevineTarget, candidate.source, fileSystem, targetArch, targetPlatform);
           if (info) {
             allFound.push(info);
             break;

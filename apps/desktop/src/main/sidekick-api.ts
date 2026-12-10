@@ -48,6 +48,7 @@ export type OnboardingOAuthResponse = {
 export type SidekickMessageRequest = {
   sessionId?: string | null;
   message: string;
+  images?: Array<{ name: string; bytes: Uint8Array }>;
   model?: string;
   modelProvider?: string | null;
   useSpaceDefault?: boolean;
@@ -88,6 +89,7 @@ export type DesktopSessionSummary = {
 export type DesktopChatMessage = {
   role?: string;
   content?: string;
+  attachments?: string[];
   timestamp?: string | number;
   tool_calls?: unknown[];
   tool_call_id?: string;
@@ -568,7 +570,7 @@ async function sendJson(
       const cookies = [_sidekickAuthCookie, scopedCookie]
         .filter((value): value is string => Boolean(value));
       return {
-      'content-type': 'application/json',
+      ...(init.body instanceof FormData ? {} : { 'content-type': 'application/json' }),
       ...authHeader(),
       ...(init.headers || {}),
       ...(cookies.length ? { cookie: cookies.join('; ') } : {})
@@ -601,12 +603,9 @@ function profileScopeHeaders(profile?: string): Record<string, string> {
 /**
  * Auth bridge for the bundled Sidekick WebUI.
  *
- * The live FastAPI WebUI gates every /api/* route behind an ephemeral session
- * token (`X-Sidekick-Session-Token`), generated fresh on each server start and
- * injected into the SPA HTML as `window.__SIDEKICK_SESSION_TOKEN__`. The
- * desktop shell is not the SPA, so it must fetch the token from the served
- * HTML once and send it on every API call — otherwise all native panels fail
- * with HTTP 401.
+ * The desktop generates its own ephemeral token and passes it privately to
+ * the Sidekick child. Password-protected browser sessions may also obtain it
+ * from their authenticated SPA HTML when refreshing after a restart.
  */
 const SESSION_HEADER = 'X-Sidekick-Session-Token';
 let _sessionToken: string | null = null;
@@ -684,7 +683,10 @@ export async function refreshWebuiAuth(
   signal?: AbortSignal
 ): Promise<boolean> {
   try {
-    const response = await fetchImpl(urlFor(webuiUrl, '/'), signal ? { signal } : undefined);
+    const init: RequestInit = {};
+    if (signal) init.signal = signal;
+    if (_sidekickAuthCookie) init.headers = { cookie: _sidekickAuthCookie };
+    const response = await fetchImpl(urlFor(webuiUrl, '/'), Object.keys(init).length ? init : undefined);
     if (signal?.aborted) return false;
     if (!response.ok) return false;
     const html = await response.text();
@@ -2261,7 +2263,7 @@ async function getSession(
   return response.session;
 }
 
-async function startChat(webuiUrl: string, session: SessionShape, request: SidekickMessageRequest, fetchImpl: FetchLike): Promise<{ stream_id: string; session_id?: string }> {
+async function startChat(webuiUrl: string, session: SessionShape, request: SidekickMessageRequest, fetchImpl: FetchLike, attachments: Record<string, unknown>[] = []): Promise<{ stream_id: string; session_id?: string }> {
   // Omit `model` entirely when nothing is configured. Sending '' made the
   // backend resolve a stale catalog entry instead of the provider default
   // (observed: "Ring-2.6-1T is no longer available as a free model").
@@ -2287,6 +2289,7 @@ async function startChat(webuiUrl: string, session: SessionShape, request: Sidek
     };
   }
   if (resolvedModel) body.model = resolvedModel;
+  if (attachments.length) body.attachments = attachments;
   return jsonRequest(webuiUrl, '/api/chat/start', {
     method: 'POST',
     headers: profileScopeHeaders(request.profile),
@@ -2309,7 +2312,28 @@ export async function startSidekickChat(
       workspace: request.workspace
     }
     : await createSession(webuiUrl, sessionCreationScope(request), fetchImpl);
-  const started = await startChat(webuiUrl, session, { ...request, message }, fetchImpl);
+  if (!session.session_id) throw new Error('Sidekick did not return a session.');
+  if ((request.images?.length || 0) > 4) throw new Error('Too many screenshot attachments.');
+  const images = request.images || [];
+  for (const image of images) {
+    if (!(image.bytes instanceof Uint8Array) || image.bytes.length === 0 || image.bytes.length > 10 * 1024 * 1024 || !/^[a-zA-Z0-9._-]{1,120}\.png$/i.test(image.name)) {
+      throw new Error('Invalid screenshot attachment.');
+    }
+  }
+  const attachments: Record<string, unknown>[] = [];
+  for (const image of images) {
+    const form = new FormData();
+    form.append('session_id', session.session_id);
+    form.append('file', new Blob([Uint8Array.from(image.bytes)], { type: 'image/png' }), image.name);
+    const uploaded = await jsonRequest<Record<string, unknown>>(webuiUrl, '/api/upload', {
+      method: 'POST', headers: profileScopeHeaders(request.profile), body: form
+    }, fetchImpl);
+    if (typeof uploaded.path !== 'string' || !uploaded.path || uploaded.is_image !== true || uploaded.mime !== 'image/png') {
+      throw new Error('Screenshot upload returned an invalid attachment.');
+    }
+    attachments.push(uploaded);
+  }
+  const started = await startChat(webuiUrl, session, { ...request, message }, fetchImpl, attachments);
   const sessionId = String(started.session_id || session.session_id || request.sessionId || '');
   if (!sessionId || !started.stream_id) throw new Error('Sidekick did not return a chat stream.');
   return {

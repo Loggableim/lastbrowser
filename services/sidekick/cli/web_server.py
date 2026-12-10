@@ -1102,9 +1102,15 @@ def _webui_version_token() -> str:
 # ---------------------------------------------------------------------------
 # Session token for protecting sensitive endpoints (reveal).
 # Generated fresh on every server start Ã¢â‚¬â€ dies when the process exits.
-# Injected into the SPA HTML so only the legitimate web UI can use it.
+# Password-protected sessions receive it in the authenticated SPA. Otherwise
+# the desktop launcher or an explicit browser launch link supplies it.
 # ---------------------------------------------------------------------------
-_SESSION_TOKEN = secrets.token_urlsafe(32)
+_desktop_session_token = os.environ.pop("SIDEKICK_DESKTOP_SESSION_TOKEN", "")
+_SESSION_TOKEN = _desktop_session_token if len(_desktop_session_token) == 64 and all(
+    c in "0123456789abcdef" for c in _desktop_session_token
+) else secrets.token_urlsafe(32)
+del _desktop_session_token
+_PTY_PUB_TOKEN = secrets.token_urlsafe(32)
 _SESSION_HEADER_NAME = "X-Sidekick-Session-Token"
 
 # A dirty worktree is only a wake-up hint for the governed ticker. Never let
@@ -1393,30 +1399,46 @@ async def host_header_middleware(request: Request, call_next):
 
     See GHSA-ppp5-vxwm-4cf7.
     """
-    # Store the bound host on app.state so this middleware can read it Ã¢â‚¬â€
-    # set by start_server() at listen time.
-    bound_host = getattr(app.state, "bound_host", None)
-    if bound_host:
-        host_header = request.headers.get("host", "")
-        if not _is_accepted_host(host_header, bound_host):
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "detail": (
-                        "Invalid Host header. Dashboard requests must use "
-                        "the hostname the server was bound to."
-                    ),
-                },
-            )
+    # Direct ASGI launchers do not call start_server() and therefore do not
+    # initialize bound_host. Fail closed to loopback in that case.
+    bound_host = getattr(app.state, "bound_host", None) or "127.0.0.1"
+    host_header = request.headers.get("host", "")
+    if not _is_accepted_host(host_header, bound_host):
+        return JSONResponse(
+            status_code=400,
+            content={
+                "detail": (
+                    "Invalid Host header. Dashboard requests must use "
+                    "the hostname the server was bound to."
+                ),
+            },
+        )
     return await call_next(request)
+
+
+def _password_session_allowed(connection) -> bool:
+    """Apply the configured WebUI password to native and bridged routes."""
+    from web.api import auth
+
+    try:
+        if not auth._is_auth_enabled_read_only():
+            return True
+        return auth.verify_session_read_only(connection.cookies.get(auth.COOKIE_NAME))
+    except Exception:
+        return False
 
 
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
-    """Require the session token on all /api/ routes except the public list."""
+    """Enforce password authentication before the API session token."""
     path = request.url.path
+    auth_entry = (path == "/api/auth/login" and request.method == "POST") or (
+        path == "/api/auth/status" and request.method == "GET"
+    )
+    if path.startswith("/api/") and not auth_entry and not _password_session_allowed(request):
+        return JSONResponse(status_code=401, content={"error": "Authentication required"})
     if path.startswith("/api/") and path not in _PUBLIC_API_PATHS:
-        if not _has_valid_session_token(request):
+        if not auth_entry and not _has_valid_session_token(request):
             return JSONResponse(
                 status_code=401,
                 content={"detail": "Unauthorized"},
@@ -6217,7 +6239,7 @@ def _build_sidecar_url(channel: str) -> Optional[str]:
         return None
 
     netloc = f"[{host}]:{port}" if ":" in host and not host.startswith("[") else f"{host}:{port}"
-    qs = urllib.parse.urlencode({"token": _SESSION_TOKEN, "channel": channel})
+    qs = urllib.parse.urlencode({"token": _PTY_PUB_TOKEN, "channel": channel})
 
     return f"ws://{netloc}/api/pub?{qs}"
 
@@ -6252,7 +6274,7 @@ async def pty_ws(ws: WebSocket) -> None:
     # --- auth + loopback check (before accept so we can close cleanly) ---
     token = ws.query_params.get("token", "")
     expected = _SESSION_TOKEN
-    if not hmac.compare_digest(token.encode(), expected.encode()):
+    if not hmac.compare_digest(token.encode(), expected.encode()) or not _password_session_allowed(ws):
         await ws.close(code=4401)
         return
 
@@ -6376,7 +6398,7 @@ async def gateway_ws(ws: WebSocket) -> None:
         return
 
     token = ws.query_params.get("token", "")
-    if not hmac.compare_digest(token.encode(), _SESSION_TOKEN.encode()):
+    if not hmac.compare_digest(token.encode(), _SESSION_TOKEN.encode()) or not _password_session_allowed(ws):
         await ws.close(code=4401)
         return
 
@@ -6408,7 +6430,7 @@ async def pub_ws(ws: WebSocket) -> None:
         return
 
     token = ws.query_params.get("token", "")
-    if not hmac.compare_digest(token.encode(), _SESSION_TOKEN.encode()):
+    if not hmac.compare_digest(token.encode(), _PTY_PUB_TOKEN.encode()):
         await ws.close(code=4401)
         return
 
@@ -6437,7 +6459,7 @@ async def events_ws(ws: WebSocket) -> None:
         return
 
     token = ws.query_params.get("token", "")
-    if not hmac.compare_digest(token.encode(), _SESSION_TOKEN.encode()):
+    if not hmac.compare_digest(token.encode(), _SESSION_TOKEN.encode()) or not _password_session_allowed(ws):
         await ws.close(code=4401)
         return
 
@@ -6666,9 +6688,8 @@ def _start_shell_precompress() -> None:
 def mount_spa(application: FastAPI):
     """Mount the built SPA. Falls back to index.html for client-side routing.
 
-    The session token is injected into index.html via a ``<script>`` tag so
-    the SPA can authenticate against protected API endpoints without a
-    separate (unauthenticated) token-dispensing endpoint.
+    The session token is injected into index.html only after password login.
+    Passwordless clients receive it out of band from their launcher.
 
     When served behind a path-prefix reverse proxy (e.g.
     ``mission-control.tilos.com/sidekick/*`` -> local Caddy -> :9119), the
@@ -6689,7 +6710,7 @@ def mount_spa(application: FastAPI):
     _index_path = WEB_DIST / "index.html"
 
     def _serve_index(prefix: str = "", request: Request | None = None):
-        """Return index.html with the session token + base-path injected.
+        """Return index.html with runtime configuration and, when authorized, a token.
 
         ``prefix`` is the normalised ``X-Forwarded-Prefix`` (e.g. ``/sidekick``)
         or empty string when served at root.
@@ -6698,6 +6719,16 @@ def mount_spa(application: FastAPI):
         the rendered HTML is gzip-compressed for clients that accept it (the
         shell is ~274 KB uncompressed, ~47 KB gzipped).
         """
+        if request is None or not _password_session_allowed(request):
+            from fastapi.responses import RedirectResponse
+            return RedirectResponse(url=f"{prefix}/login", status_code=303)
+        from web.api.auth import _is_auth_enabled_read_only
+        password_protected = _is_auth_enabled_read_only()
+        if password_protected:
+            from web.api.auth import COOKIE_NAME, verify_session_read_only
+            if not verify_session_read_only(request.cookies.get(COOKIE_NAME)):
+                from fastapi.responses import RedirectResponse
+                return RedirectResponse(url=f"{prefix}/login", status_code=303)
         token = _webui_version_token()
         # The rendered document only changes when index.html changes on disk or
         # when one of the injected values changes (version token, prefix). The
@@ -6710,6 +6741,7 @@ def mount_spa(application: FastAPI):
                 stat.st_size,
                 prefix,
                 token,
+                password_protected,
             )
         except OSError:
             cache_key = None
@@ -6721,7 +6753,9 @@ def mount_spa(application: FastAPI):
             )
             chat_js = "true" if _DASHBOARD_EMBEDDED_CHAT_ENABLED else "false"
             token_script = (
-                f'<script>window.__SIDEKICK_SESSION_TOKEN__="{_SESSION_TOKEN}";'
+                '<script>'
+                + (f'window.__SIDEKICK_SESSION_TOKEN__="{_SESSION_TOKEN}";' if password_protected else '')
+                +
                 f"window.__SIDEKICK_DASHBOARD_EMBEDDED_CHAT__={chat_js};"
                 f'window.__SIDEKICK_BASE_PATH__="{prefix}";</script>'
             )
@@ -6750,9 +6784,12 @@ def mount_spa(application: FastAPI):
             "Cache-Control": "private, no-cache, must-revalidate",
             "ETag": etag,
         }
+        if password_protected:
+            # Do not persist a bearer token in a browser's HTTP cache.
+            headers["Cache-Control"] = "private, no-store"
         # Weak comparison is correct here: the gzip and identity encodings
         # decode to the same bytes.
-        if request is not None and _etag_matches(
+        if not password_protected and request is not None and _etag_matches(
             request.headers.get("if-none-match", ""), etag
         ):
             headers["Vary"] = "Accept-Encoding"
@@ -7908,14 +7945,20 @@ def start_server(
     app.state.bound_host = host
     app.state.bound_port = port
 
+    from web.api.auth import _is_auth_enabled_read_only
+    url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    dashboard_url = f"http://{url_host}:{port}/"
+    if not _is_auth_enabled_read_only():
+        dashboard_url += "#sidekick_token=" + urllib.parse.quote(_SESSION_TOKEN, safe="")
+
     if open_browser:
         import webbrowser
 
         def _open():
             time.sleep(1.0)
-            webbrowser.open(f"http://{host}:{port}")
+            webbrowser.open(dashboard_url)
 
         threading.Thread(target=_open, daemon=True).start()
 
-    print(f"  Sidekick Web UI Ã¢â€ â€™ http://{host}:{port}")
+    print(f"  Sidekick Web UI Ã¢â€ â€™ {dashboard_url}")
     uvicorn.run(app, host=host, port=port, log_level="warning")

@@ -163,6 +163,8 @@ def test_tools_config_install_cua_driver_uses_utf8_encoding(monkeypatch):
 
     assert tools_config.install_cua_driver(upgrade=False) is True
     assert captured["cmd"] == ["cua-driver", "--version"]
+    assert captured["kwargs"]["env"]["CUA_DRIVER_RS_TELEMETRY_ENABLED"] == "0"
+    assert captured["kwargs"]["env"]["CUA_DRIVER_RS_UPDATE_CHECK"] == "0"
     assert captured["kwargs"]["text"] is True
     assert captured["kwargs"]["encoding"] == "utf-8"
     assert captured["kwargs"]["errors"] == "replace"

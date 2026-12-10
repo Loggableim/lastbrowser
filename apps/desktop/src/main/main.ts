@@ -11,8 +11,11 @@ import { ExtensionManager } from './extensions.js';
 import { isCdpEnabled, resolveCdpPort, setPersistedCdpEnabled } from './cdp.js';
 import { loadCdpPreference, saveCdpPreference } from './cdp-settings.js';
 import { moduleDirname } from './module-path.js';
+import { registerStartupWebProtocols } from './default-browser-startup.js';
+import { attachGuestSession, isPrivateBrowserSession } from './browser-session.js';
 import { SidecarServices, appResourcesDir, resolveServiceLayout, buildSidecarEnvironment } from './services.js';
 import { createLocalAi, registerLocalAi } from './local-ai-ipc.js';
+import { prepareLocalAiForChat } from './local-ai-chat.js';
 import type { LocalAiManager } from './local-ai.js';
 import { loadSetupState, saveSetupState } from './setup-store.js';
 import {
@@ -157,6 +160,7 @@ import {
   warnDiscordMember,
   writeMemory,
   ensureWebuiAuth,
+  setWebuiSessionToken,
   getWebuiSessionToken,
   getFallbackModel,
   setFallbackModel
@@ -180,7 +184,7 @@ import { startTerminal, writeTerminal, resizeTerminal, closeTerminal, getTermina
 import { createAppTray, setupMinimizeToTray, type TrayController } from './tray.js';
 import { createMainWindowOptions, installBrowserChrome } from './window-chrome.js';
 import { registerBrowserContextMenu } from './browser-context-menu.js';
-import { registerBrowserShortcuts } from './shortcuts.js';
+import { browserShortcutChannel, registerBrowserShortcuts } from './shortcuts.js';
 import { openAuthConnectWindow, cleanOAuthUserAgent, sanitizeSecChUa, isStreamingLoginUrl, openExternalUrl } from './auth-window.js';
 import { synthesizeTabs, extractActiveWebview, type TabSynthesisOptions } from './tab-intelligence.js';
 
@@ -329,6 +333,17 @@ async function promptForWebsiteNotifications(contents: Electron.WebContents, req
 }
 let currentAssistantName = 'Nova';
 let currentLocale = 'en';
+
+function installMainBrowserMenu(): void {
+  installBrowserChrome(Menu, process.platform, {
+    locale: currentLocale,
+    onBrowserAction: (action) => {
+      const owner = BrowserWindow.getFocusedWindow();
+      if (!owner || owner.isDestroyed() || (owner !== mainWindow && !secondaryWindows.has(owner))) return;
+      owner.webContents.send(browserShortcutChannel, { action });
+    }
+  });
+}
 let currentSearchEngineId = 'google';
 const activeSessions = new Set<Session>();
 const extensionManager = new ExtensionManager(app.getPath('userData'), () => Array.from(activeSessions));
@@ -473,7 +488,11 @@ function registerIpc(): void {
   });
   ipcMain.handle('lastbrowser:i18n:setLocale', (_event, locale: unknown) => {
     if (typeof locale === 'string' && locale.trim()) {
-      currentLocale = locale.trim();
+      const next = locale.trim();
+      if (next !== currentLocale) {
+        currentLocale = next;
+        if (appReady && process.platform === 'darwin') installMainBrowserMenu();
+      }
     }
     return true;
   });
@@ -555,20 +574,9 @@ function registerIpc(): void {
   });
   ipcMain.handle('lastbrowser:sidekick:saveDraft', (_event, request) => saveSessionDraft(requireWebuiUrl(), request));
   ipcMain.handle('lastbrowser:sidekick:startChat', async (_event, request) => {
-    const scope = localAi?.status(String(request?.workspace || '')).scope;
-    if (scope?.useAsDefault && scope.modelId && request?.useSpaceDefault !== false) request = { ...request, model: scope.modelId, modelProvider: 'lastbrowser-local' };
-    if (request?.modelProvider === 'lastbrowser-local' || scope?.allowFallback) {
-      const id = request?.modelProvider === 'lastbrowser-local' ? String(request.model) : scope?.modelId;
-      try {
-        if (id && localAi && (localAi.status().phase !== 'ready' || localAi.status().modelId !== id)) await localAi.start(id);
-      } catch (error) { if (request?.modelProvider === 'lastbrowser-local') throw error; }
-      if (request?.modelProvider === 'lastbrowser-local' && localAi?.status().phase !== 'ready') throw new Error(localAi?.status().error || 'Local AI unavailable.');
-    }
-    let release: (() => void) | null = null;
-    if ((request?.modelProvider === 'lastbrowser-local' || scope?.allowFallback) && localAi?.status().phase === 'ready') {
-      try { release = localAi.acquireChat(); } catch (error) { if (request?.modelProvider === 'lastbrowser-local') throw error; }
-    }
-    request = { ...request, localFallbackAllowed: Boolean(release && scope?.allowFallback) };
+    const prepared = await prepareLocalAiForChat(localAi, request || {});
+    request = prepared.request;
+    const release = prepared.release;
     try {
       const result = await startSidekickChat(requireWebuiUrl(), request);
       if (release) {
@@ -1249,21 +1257,14 @@ startPrimaryInstanceStartup(gotSingleInstanceLock, registerAppScheme, () => app.
   // Initialize native Widevine CDM if running under Castlabs Electron
   await initializeCastlabsWidevine();
 
-  // Register Lastbrowser as protocol client for standard web links
-  if (typeof app?.isDefaultProtocolClient === 'function') {
-    if (!app.isDefaultProtocolClient('http')) {
-      app.setAsDefaultProtocolClient('http');
-    }
-    if (!app.isDefaultProtocolClient('https')) {
-      app.setAsDefaultProtocolClient('https');
-    }
-  }
+  // On macOS, changing the default browser must remain an explicit user action.
+  if (typeof app?.isDefaultProtocolClient === 'function') registerStartupWebProtocols(app, process.platform);
 
   // Serve the renderer over app:// so localStorage/IndexedDB persist to disk.
   // Under file:// Chromium uses an opaque origin and every setting is lost on
   // restart (verified: tabs, bookmarks and history all vanished).
   installAppProtocolHandler(path.join(mainDir, '..', 'renderer'));
-  installBrowserChrome(Menu);
+  installMainBrowserMenu();
   registerBrowserContextMenu({
     app,
     Menu,
@@ -1276,11 +1277,16 @@ startPrimaryInstanceStartup(gotSingleInstanceLock, registerAppScheme, () => app.
   });
   registerBrowserShortcuts({
     app,
-    getWindow: () => mainWindow
+    getWindowForContents: (contents) => {
+      const source = contents as Electron.WebContents;
+      const owner = BrowserWindow.fromWebContents(source.hostWebContents ?? source);
+      return owner && (owner === mainWindow || secondaryWindows.has(owner)) ? owner : null;
+    }
   });
   localAi = createLocalAi(app.isPackaged ? path.join(process.resourcesPath, 'local-ai') : path.resolve(mainDir, '../../vendor/local-ai'));
   registerLocalAi(localAi);
   services = new SidecarServices(resolveServiceLayout(appResourcesDir()));
+  setWebuiSessionToken(services.getLayout().webuiSessionToken);
   void services.start().then(() => ensureSidecarAuth());
   registerIpc();
   appReady = true;
@@ -1305,6 +1311,7 @@ startPrimaryInstanceStartup(gotSingleInstanceLock, registerAppScheme, () => app.
 }, () => app.quit());
 
 function attachSessionHandlers(targetSession: Session): void {
+  if (activeSessions.has(targetSession)) return;
   activeSessions.add(targetSession);
   const currentUa = targetSession.getUserAgent();
   if (currentUa) {
@@ -1356,7 +1363,7 @@ function attachSessionHandlers(targetSession: Session): void {
 
   void adblock.attach(targetSession);
   downloads.attach(targetSession, process.env.LASTBROWSER_DOWNLOADS_DIR || app.getPath('downloads'));
-  const isIncognito = (targetSession as unknown as { isInMemory?: () => boolean }).isInMemory?.() ?? false;
+  const isIncognito = isPrivateBrowserSession(targetSession);
   void extensionManager.attachToSession(targetSession, isIncognito);
   // Deny-by-default with whitelist (permissions.ts): Electron grants every permission silently
   // otherwise, which would hand any website the camera, microphone, and location.
@@ -1382,6 +1389,7 @@ function attachSessionHandlers(targetSession: Session): void {
 
 // Ensure every webContents (including guest webviews) uses clean User-Agent without Electron tokens
 app.on('web-contents-created', (_event, contents) => {
+  attachGuestSession(contents, attachSessionHandlers);
   // Shell windows are privileged renderers and host remote browser WebViews.
   // Harden guest preferences before any renderer-controlled attachment. This
   // policy intentionally leaves src/partition/plugins alone; the detached-tab
